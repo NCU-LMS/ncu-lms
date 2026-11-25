@@ -13,8 +13,10 @@ import discussionRoutes from "./src/routes/discussionRoutes.js";
 import notificationRoutes from "./src/routes/notificationRoutes.js";
 import homeworkRoutes from "./src/routes/homeworkRoutes.js";
 import homeworkAiRoutes from "./src/routes/homeworkAiRoutes.js";
+import adminMonitorRoutes from "./src/routes/adminMonitorRoutes.js";
 import { authMiddleware } from "./src/middlewares/authMiddleware.js";
 import { errorHandler } from "./src/middlewares/errorHandler.js";
+import { apiLogger, startApiStatsFlusher } from "./src/middlewares/apiLogger.js";
 import { ensureSchema } from "./src/utils/ensureSchema.js";
 import { startHomeworkDeadlineNotifier } from "./src/services/homeworkDeadlineService.js";
 
@@ -22,6 +24,14 @@ dotenv.config();
 
 const app = express();
 
+// 在反向代理（IIS、nginx）後面時要設定，req.ip 才會是使用者的 IP 而不是代理的
+if (process.env.TRUST_PROXY) {
+  const value = process.env.TRUST_PROXY;
+  app.set("trust proxy", value === "true" ? true : /^\d+$/.test(value) ? Number(value) : value);
+}
+
+// API 監控：要在所有路由之前
+app.use(apiLogger);
 app.use(cors());
 app.use(express.json());
 
@@ -40,6 +50,7 @@ app.use("/api/courses", authMiddleware, courseRoutes);
 app.use("/api/announcements", authMiddleware, announcementRoutes);
 app.use("/api/discussions", authMiddleware, discussionRoutes);
 app.use("/api/notifications", authMiddleware, notificationRoutes);
+app.use("/api/admin", authMiddleware, adminMonitorRoutes);
 app.use("/api", authMiddleware, homeworkRoutes);
 app.use("/api", authMiddleware, homeworkAiRoutes);
 
@@ -52,5 +63,6 @@ ensureSchema()
     app.listen(port, () => {
       console.log(`Server running at http://127.0.0.1:${port}`);
       startHomeworkDeadlineNotifier();
+      startApiStatsFlusher();
     });
   });

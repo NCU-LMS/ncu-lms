@@ -105,6 +105,43 @@ const MIGRATIONS = [
   "ALTER TABLE discussion_rooms ADD COLUMN created_by VARCHAR(64) NULL",
   // 公告實際發布者；舊公告維持 NULL，畫面仍顯示授課老師
   "ALTER TABLE announcements ADD COLUMN author_username VARCHAR(64) NULL",
+  // 管理員 API 監控：每分鐘、每支 API、每個帳號（沒登入則為空字串）與 IP 的呼叫次數，明細另存 log 檔
+  `CREATE TABLE IF NOT EXISTS api_call_stats (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    bucket DATETIME NOT NULL,
+    method VARCHAR(10) NOT NULL,
+    route VARCHAR(191) NOT NULL,
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    role VARCHAR(20) NOT NULL DEFAULT '',
+    ip VARCHAR(64) NOT NULL DEFAULT '',
+    call_count INT NOT NULL DEFAULT 0,
+    error_count INT NOT NULL DEFAULT 0,
+    auth_fail_count INT NOT NULL DEFAULT 0,
+    server_error_count INT NOT NULL DEFAULT 0,
+    total_ms BIGINT NOT NULL DEFAULT 0,
+    UNIQUE KEY uniq_api_call_stats (bucket, method, route, username, ip),
+    KEY idx_api_call_stats_user (username, bucket),
+    KEY idx_api_call_stats_route (method, route, bucket)
+  )`,
+  // 管理員 API 監控：每次呼叫 OpenAI 的 token 用量
+  `CREATE TABLE IF NOT EXISTS ai_usage_logs (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    created_at DATETIME NOT NULL,
+    model VARCHAR(100) NOT NULL DEFAULT '',
+    feature VARCHAR(100) NOT NULL DEFAULT '',
+    route VARCHAR(191) NOT NULL DEFAULT '',
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    role VARCHAR(20) NOT NULL DEFAULT '',
+    prompt_tokens INT NOT NULL DEFAULT 0,
+    cached_tokens INT NOT NULL DEFAULT 0,
+    completion_tokens INT NOT NULL DEFAULT 0,
+    total_tokens INT NOT NULL DEFAULT 0,
+    duration_ms INT NOT NULL DEFAULT 0,
+    success TINYINT(1) NOT NULL DEFAULT 1,
+    error_message VARCHAR(500) NULL,
+    KEY idx_ai_usage_time (created_at),
+    KEY idx_ai_usage_user (username, created_at)
+  )`,
 ];
 
 const IGNORABLE_CODES = new Set([

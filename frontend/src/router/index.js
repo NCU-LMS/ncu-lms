@@ -26,6 +26,18 @@ const router = createRouter({
       component: () => import('../views/admin/CourseList.vue'),
       meta: { requiresAdmin: true }
     },
+    {
+      path: '/admin/api-monitor',
+      name: 'AdminApiMonitor',
+      component: () => import('../views/admin/ApiMonitor.vue'),
+      meta: { requiresAdmin: true }
+    },
+    {
+      path: '/admin/ai-usage',
+      name: 'AdminAiUsage',
+      component: () => import('../views/admin/AiUsage.vue'),
+      meta: { requiresAdmin: true }
+    },
     { path: '/profile', name: 'Profile', component: Profile },
     { path: '/change-password', name: 'ChangePassword', component: ChangePassword },
     { path: '/course/:id', name: 'Course', component: Course,
