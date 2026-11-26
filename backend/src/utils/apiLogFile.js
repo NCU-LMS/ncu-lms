@@ -50,7 +50,13 @@ function filesForDate(date) {
 function open(date, index, bytes) {
   current.stream?.end();
   const stream = fs.createWriteStream(path.join(logDir(), fileName(date, index)), { flags: "a" });
-  stream.on("error", (e) => console.warn("[api-log] 寫入失敗：", e?.message || e));
+  // 出錯後 stream 會被關掉，之後寫進去的都會無聲消失；清掉它，等一下重新開檔
+  stream.on("error", (e) => {
+    if (current.stream === stream) {
+      current = { date: null, index: 0, bytes: 0, stream: null };
+      markWriteFailed(e);
+    }
+  });
   current = { date, index, bytes, stream };
 }
 
@@ -73,6 +79,25 @@ const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 let droppedPending = 0; // 還沒補記到檔案裡的丟棄筆數
 let droppedTotal = 0; // 這次啟動以來總共丟棄的筆數
 
+/**
+ * 寫入出錯（硬碟滿、沒有權限、檔案被防毒軟體鎖住）後，先暫停一段時間再重新開檔，
+ * 期間的紀錄算進丟棄數；不暫停的話，每個請求都會重試開檔、印一次警告。
+ */
+const RETRY_AFTER_ERROR_MS = 5 * 1000;
+let retryAt = 0;
+let writeErrorsTotal = 0; // 這次啟動以來寫入出錯的次數
+
+function markWriteFailed(e) {
+  writeErrorsTotal += 1;
+  retryAt = Date.now() + RETRY_AFTER_ERROR_MS;
+  console.warn(`[api-log] 寫入失敗，${RETRY_AFTER_ERROR_MS / 1000} 秒後重試：`, e?.message || e);
+}
+
+function drop() {
+  droppedPending += 1;
+  droppedTotal += 1;
+}
+
 function writeLine(line, date) {
   const bytes = Buffer.byteLength(line);
   if (current.date !== date) {
@@ -86,21 +111,22 @@ function writeLine(line, date) {
 
 /** entry.ts 必須是本地時間字串 "YYYY-MM-DD HH:mm:ss"，前 10 碼決定寫進哪一天的檔案 */
 export function appendApiLog(entry) {
+  if (Date.now() < retryAt || (current.stream && current.stream.writableLength > MAX_PENDING_BYTES)) {
+    drop();
+    return;
+  }
   try {
-    if (current.stream && current.stream.writableLength > MAX_PENDING_BYTES) {
-      droppedPending += 1;
-      droppedTotal += 1;
-      return;
-    }
     const date = entry.ts.slice(0, 10);
     if (droppedPending > 0) {
       writeLine(JSON.stringify({ ts: entry.ts, type: "dropped", count: droppedPending }) + "\n", date);
-      console.warn(`[api-log] 寫入塞車，丟棄了 ${droppedPending} 筆紀錄`);
+      console.warn(`[api-log] 寫入已恢復，期間丟棄了 ${droppedPending} 筆紀錄`);
       droppedPending = 0;
     }
     writeLine(JSON.stringify(entry) + "\n", date);
   } catch (e) {
-    console.warn("[api-log] 寫入失敗：", e?.message || e);
+    // 建目錄、開檔失敗（同步拋出的錯誤）
+    drop();
+    markWriteFailed(e);
   }
 }
 
@@ -112,10 +138,18 @@ export function closeApiLog() {
   return new Promise((resolve) => stream.end(resolve));
 }
 
-/** log 目錄所在磁碟的剩餘空間、log 檔總大小，以及這次啟動以來因寫入塞車丟棄的筆數 */
+/** log 目錄所在磁碟的剩餘空間、log 檔總大小，以及這次啟動以來寫入出錯次數與丟棄的筆數 */
 export async function getLogStorage() {
   const dir = logDir();
-  const result = { dir, freeBytes: null, totalBytes: null, logBytes: 0, logFiles: 0, droppedSinceStart: droppedTotal };
+  const result = {
+    dir,
+    freeBytes: null,
+    totalBytes: null,
+    logBytes: 0,
+    logFiles: 0,
+    droppedSinceStart: droppedTotal,
+    writeErrorsSinceStart: writeErrorsTotal,
+  };
   if (!fs.existsSync(dir)) return result;
   try {
     const s = await fs.promises.statfs(dir);

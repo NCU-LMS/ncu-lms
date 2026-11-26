@@ -355,20 +355,25 @@ const tiles = computed(() => {
   ]
 })
 
-// log 永久保留：剩不到 LOW_DISK_BYTES 或寫入塞車丟過紀錄就標紅
+// log 永久保留：剩不到 LOW_DISK_BYTES、寫入出錯或塞車丟過紀錄就標紅（數字是這次後端啟動以來）
 const LOW_DISK_BYTES = 5 * 1024 ** 3
+
+function storageSub(s) {
+  if (s.writeErrorsSinceStart > 0) {
+    return `寫入失敗 ${fmt(s.writeErrorsSinceStart)} 次，已丟棄 ${fmt(s.droppedSinceStart)} 筆紀錄`
+  }
+  if (s.droppedSinceStart > 0) return `寫入塞車，已丟棄 ${fmt(s.droppedSinceStart)} 筆紀錄`
+  return `log 共 ${fmtBytes(s.logBytes)}（${fmt(s.logFiles)} 個檔）`
+}
 
 function storageTile(s) {
   if (!s) return { label: 'Log 所在硬碟剩餘', value: '—' }
-  const dropped = s.droppedSinceStart > 0
   const low = s.freeBytes != null && s.freeBytes < LOW_DISK_BYTES
   return {
     label: 'Log 所在硬碟剩餘',
     value: fmtBytes(s.freeBytes),
-    sub: dropped
-      ? `寫入塞車，已丟棄 ${fmt(s.droppedSinceStart)} 筆紀錄`
-      : `log 共 ${fmtBytes(s.logBytes)}（${fmt(s.logFiles)} 個檔）`,
-    alert: dropped || low,
+    sub: storageSub(s),
+    alert: s.writeErrorsSinceStart > 0 || s.droppedSinceStart > 0 || low,
   }
 }
 

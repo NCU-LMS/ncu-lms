@@ -156,6 +156,7 @@ export const AdminMonitorService = {
         logBytes: storage.logBytes,
         logFiles: storage.logFiles,
         droppedSinceStart: storage.droppedSinceStart,
+        writeErrorsSinceStart: storage.writeErrorsSinceStart,
       },
       routes: routes.map((r) => ({
         method: r.method,
