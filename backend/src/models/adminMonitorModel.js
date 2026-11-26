@@ -5,6 +5,26 @@ const ACTOR = "IF(username = '', CONCAT('ip:', ip), username)";
 
 const UPSERT_CHUNK = 500;
 
+/**
+ * 只撈指定對象的資料列，讓資料庫先過濾再分組（不用先把期間內所有人都算一遍）。
+ * 帳號走 username 索引；IP 對象是「沒登入（username = ''）且 IP 相符」。
+ */
+function actorFilter(actors) {
+  const usernames = actors.filter((a) => !a.startsWith("ip:"));
+  const ips = actors.filter((a) => a.startsWith("ip:")).map((a) => a.slice(3));
+  const parts = [];
+  const params = [];
+  if (usernames.length) {
+    parts.push("username IN (?)");
+    params.push(usernames);
+  }
+  if (ips.length) {
+    parts.push("(username = '' AND ip IN (?))");
+    params.push(ips);
+  }
+  return { sql: `(${parts.join(" OR ")})`, params };
+}
+
 const AI_GROUPS = {
   day: "DATE_FORMAT(created_at, '%Y-%m-%d')",
   feature: "feature",
@@ -31,14 +51,14 @@ export const AdminMonitorModel = {
       await pool.query(
         `INSERT INTO api_call_stats
            (bucket, method, route, username, role, ip, call_count, error_count, auth_fail_count, server_error_count, total_ms)
-         VALUES ?
+         VALUES ? AS new
          ON DUPLICATE KEY UPDATE
-           role = VALUES(role),
-           call_count = call_count + VALUES(call_count),
-           error_count = error_count + VALUES(error_count),
-           auth_fail_count = auth_fail_count + VALUES(auth_fail_count),
-           server_error_count = server_error_count + VALUES(server_error_count),
-           total_ms = total_ms + VALUES(total_ms)`,
+           role = new.role,
+           call_count = api_call_stats.call_count + new.call_count,
+           error_count = api_call_stats.error_count + new.error_count,
+           auth_fail_count = api_call_stats.auth_fail_count + new.auth_fail_count,
+           server_error_count = api_call_stats.server_error_count + new.server_error_count,
+           total_ms = api_call_stats.total_ms + new.total_ms`,
         [values],
       );
     }
@@ -138,6 +158,35 @@ export const AdminMonitorModel = {
     return rows;
   },
 
+  /** 指定 API 每個對象每分鐘「成功」（status < 400）的次數，只回傳有成功的 */
+  async getSuccessMinuteCounts(from, to, keys) {
+    if (!keys.length) return [];
+    const [rows] = await pool.query(
+      `SELECT method, route, ${ACTOR} AS actor,
+              DATE_FORMAT(bucket, '%Y-%m-%d %H:%i') AS t,
+              SUM(call_count - error_count) AS successes
+         FROM api_call_stats
+        WHERE bucket >= ? AND bucket < ? AND CONCAT(method, ' ', route) IN (?)
+        GROUP BY method, route, actor, bucket
+       HAVING successes > 0`,
+      [from, to, keys],
+    );
+    return rows;
+  },
+
+  /** 各 API 最後一次被呼叫的時間（不限期間），用來檢查監控規則的路由有沒有寫錯 */
+  async getRoutesLastSeen(keys) {
+    if (!keys.length) return [];
+    const [rows] = await pool.query(
+      `SELECT method, route, DATE_FORMAT(MAX(bucket), '%Y-%m-%d %H:%i') AS lastSeen
+         FROM api_call_stats
+        WHERE CONCAT(method, ' ', route) IN (?)
+        GROUP BY method, route`,
+      [keys],
+    );
+    return rows;
+  },
+
   /** 不分 API，每個對象每分鐘超過通用門檻的紀錄 */
   async getGlobalViolations(from, to, limits) {
     const [rows] = await pool.query(
@@ -157,7 +206,8 @@ export const AdminMonitorModel = {
 
   /** 指定對象在期間內的總量、每分鐘峰值與最常呼叫的 API */
   async getActorSummaries(from, to, actors) {
-    if (!actors.length) return [];
+    if (!actors.length) return { summary: [], routes: [] };
+    const filter = actorFilter(actors);
     const [summary] = await pool.query(
       `SELECT actor,
               MAX(role) AS role,
@@ -175,21 +225,19 @@ export const AdminMonitorModel = {
                   SUM(error_count) AS errors,
                   GROUP_CONCAT(DISTINCT ip) AS ips
              FROM api_call_stats
-            WHERE bucket >= ? AND bucket < ?
+            WHERE bucket >= ? AND bucket < ? AND ${filter.sql}
             GROUP BY actor, bucket
          ) per_minute
-        WHERE actor IN (?)
         GROUP BY actor`,
-      [from, to, actors],
+      [from, to, ...filter.params],
     );
     const [routes] = await pool.query(
       `SELECT ${ACTOR} AS actor, method, route, SUM(call_count) AS calls
          FROM api_call_stats
-        WHERE bucket >= ? AND bucket < ?
+        WHERE bucket >= ? AND bucket < ? AND ${filter.sql}
         GROUP BY actor, method, route
-       HAVING actor IN (?)
         ORDER BY calls DESC`,
-      [from, to, actors],
+      [from, to, ...filter.params],
     );
     return { summary, routes };
   },

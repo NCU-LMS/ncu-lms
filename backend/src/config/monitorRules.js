@@ -8,12 +8,22 @@
  * 異常判斷以「每分鐘」為單位；有登入的請求以帳號計，沒登入的（例如登入、忘記密碼）以 IP 計。
  */
 
-/** 重點監控的 API：同一個帳號（或 IP）在一分鐘內超過 perMinute 次就列為異常 */
+/**
+ * 重點監控的 API：同一個帳號（或 IP）在一分鐘內超過 perMinute 次就列為異常。
+ * alertOnSuccess：每一次成功都列為異常（不論次數），用在「成功一次就代表出了事」的 API。
+ */
 export const WATCHED_APIS = [
-  // 登入相關：沒登入，以 IP 計
+  // 登入相關：沒登入，以 IP 計；被嘗試的帳號另外記在 log 檔的 targetUser
   { label: "登入", method: "POST", route: "/api/auth/login", perMinute: 10 },
-  { label: "忘記密碼（寄信）", method: "POST", route: "/api/auth/forgot-password", perMinute: 3 },
-  { label: "重設密碼", method: "POST", route: "/api/auth/reset-password", perMinute: 5 },
+  // 忘記密碼頁：輸入帳號與重設代碼後「直接」改掉密碼（不寄信），每次成功都是一次密碼被改
+  {
+    label: "以代碼重設密碼",
+    method: "POST",
+    route: "/api/auth/forgot-password",
+    perMinute: 3,
+    alertOnSuccess: true,
+  },
+  { label: "以信件連結重設密碼", method: "POST", route: "/api/auth/reset-password", perMinute: 5 },
 
   // 會呼叫 OpenAI、花錢的功能
   { label: "課程 AI 助理提問", method: "POST", route: "/api/courses/:course/ai-assistant/ask", perMinute: 6, ai: true },

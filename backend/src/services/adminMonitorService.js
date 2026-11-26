@@ -1,5 +1,5 @@
 import { AdminMonitorModel } from "../models/adminMonitorModel.js";
-import { readApiLogs, formatLocal } from "../utils/apiLogFile.js";
+import { readApiLogs, formatLocal, getLogStorage } from "../utils/apiLogFile.js";
 import { WATCHED_APIS, GLOBAL_LIMITS, AI_MODEL_PRICES } from "../config/monitorRules.js";
 
 const MAX_RANGE_DAYS = 92;
@@ -118,11 +118,26 @@ export const AdminMonitorService = {
     return { watched: WATCHED_APIS, global: GLOBAL_LIMITS, prices: AI_MODEL_PRICES };
   },
 
+  /**
+   * 門檻設定加上每條規則最後一次被呼叫的時間。
+   * 某條規則一直「從未出現」，通常代表路由改名了、規則的 route 要跟著改。
+   */
+  async getRulesWithLastSeen() {
+    const keys = WATCHED_APIS.map((r) => `${r.method} ${r.route}`);
+    const rows = await AdminMonitorModel.getRoutesLastSeen(keys);
+    const lastSeen = new Map(rows.map((r) => [`${r.method} ${r.route}`, r.lastSeen]));
+    return {
+      ...this.getRules(),
+      watched: WATCHED_APIS.map((r) => ({ ...r, lastSeen: lastSeen.get(`${r.method} ${r.route}`) || null })),
+    };
+  },
+
   async getOverview(query) {
     const { fromStr, toStr } = parseRange(query);
-    const [totals, routes] = await Promise.all([
+    const [totals, routes, storage] = await Promise.all([
       AdminMonitorModel.getCallTotals(fromStr, toStr),
       AdminMonitorModel.getRouteSummary(fromStr, toStr),
+      getLogStorage(),
     ]);
     const watched = new Map(WATCHED_APIS.map((r) => [`${r.method} ${r.route}`, r]));
     return {
@@ -133,6 +148,14 @@ export const AdminMonitorService = {
         errors: num(totals.errors),
         serverErrors: num(totals.serverErrors),
         actors: num(totals.actors),
+      },
+      // log 永久保留，要看得到硬碟還剩多少
+      storage: {
+        freeBytes: storage.freeBytes,
+        totalBytes: storage.totalBytes,
+        logBytes: storage.logBytes,
+        logFiles: storage.logFiles,
+        droppedSinceStart: storage.droppedSinceStart,
       },
       routes: routes.map((r) => ({
         method: r.method,
@@ -188,22 +211,32 @@ export const AdminMonitorService = {
     const rules = new Map(WATCHED_APIS.map((r) => [`${r.method} ${r.route}`, r]));
     const minThreshold = Math.min(...WATCHED_APIS.map((r) => r.perMinute));
 
-    const [watchedRows, globalRows] = await Promise.all([
+    const successKeys = WATCHED_APIS.filter((r) => r.alertOnSuccess).map((r) => `${r.method} ${r.route}`);
+
+    const [watchedRows, globalRows, successRows] = await Promise.all([
       AdminMonitorModel.getWatchedMinuteCounts(fromStr, toStr, [...rules.keys()], minThreshold),
       AdminMonitorModel.getGlobalViolations(fromStr, toStr, GLOBAL_LIMITS),
+      AdminMonitorModel.getSuccessMinuteCounts(fromStr, toStr, successKeys),
     ]);
 
-    // actor → 規則名稱 → { 超標分鐘數, 峰值, 門檻, 最近一次 }
+    // actor → 規則名稱 → { 種類, 超標分鐘數, 峰值, 總次數, 門檻, 最近一次 }
+    // kind：rate = 每分鐘超過門檻；event = 只要發生就列出（例如以代碼重設密碼成功）
     const hits = new Map();
-    const hit = (actor, name, threshold, value, t) => {
+    const hit = (actor, name, threshold, value, t, kind = "rate") => {
       if (!hits.has(actor)) hits.set(actor, new Map());
       const byRule = hits.get(actor);
-      const h = byRule.get(name) || { rule: name, threshold, minutes: 0, peak: 0, lastAt: null };
+      const h = byRule.get(name) || { rule: name, kind, threshold, minutes: 0, peak: 0, total: 0, lastAt: null };
       h.minutes += 1;
       h.peak = Math.max(h.peak, value);
+      h.total += value;
       if (!h.lastAt || t > h.lastAt) h.lastAt = t;
       byRule.set(name, h);
     };
+
+    for (const r of successRows) {
+      const rule = rules.get(`${r.method} ${r.route}`);
+      if (rule) hit(r.actor, `${rule.label}（成功）`, 0, num(r.successes), r.t, "event");
+    }
 
     for (const r of watchedRows) {
       const rule = rules.get(`${r.method} ${r.route}`);

@@ -16,7 +16,7 @@ import homeworkAiRoutes from "./src/routes/homeworkAiRoutes.js";
 import adminMonitorRoutes from "./src/routes/adminMonitorRoutes.js";
 import { authMiddleware } from "./src/middlewares/authMiddleware.js";
 import { errorHandler } from "./src/middlewares/errorHandler.js";
-import { apiLogger, startApiStatsFlusher } from "./src/middlewares/apiLogger.js";
+import { apiLogger, startApiStatsFlusher, shutdownApiLogger } from "./src/middlewares/apiLogger.js";
 import { ensureSchema } from "./src/utils/ensureSchema.js";
 import { startHomeworkDeadlineNotifier } from "./src/services/homeworkDeadlineService.js";
 
@@ -24,10 +24,15 @@ dotenv.config();
 
 const app = express();
 
-// 在反向代理（IIS、nginx）後面時要設定，req.ip 才會是使用者的 IP 而不是代理的
+// 在反向代理（IIS、nginx）後面時要設定，req.ip 才會是使用者的 IP 而不是代理的。
+// 不接受 true：那會相信任何人自帶的 X-Forwarded-For，攻擊者就能偽造 IP 繞過監控門檻。
 if (process.env.TRUST_PROXY) {
-  const value = process.env.TRUST_PROXY;
-  app.set("trust proxy", value === "true" ? true : /^\d+$/.test(value) ? Number(value) : value);
+  const value = process.env.TRUST_PROXY.trim();
+  if (value === "true") {
+    console.warn("[trust proxy] TRUST_PROXY=true 會讓 IP 可被偽造，已忽略；請改填代理層數（例如 1）或代理的 IP");
+  } else {
+    app.set("trust proxy", /^\d+$/.test(value) ? Number(value) : value);
+  }
 }
 
 // API 監控：要在所有路由之前
@@ -66,3 +71,16 @@ ensureSchema()
       startApiStatsFlusher();
     });
   });
+
+// 關機（Ctrl+C、服務停止、node --watch 重啟）前，先把 API 監控還沒寫完的統計與 log 寫完
+let shuttingDown = false;
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    setTimeout(() => process.exit(0), 5000).unref(); // 資料庫卡住時最多等 5 秒
+    shutdownApiLogger()
+      .catch((e) => console.warn("[shutdown] API 監控收尾失敗：", e?.message || e))
+      .finally(() => process.exit(0));
+  });
+}

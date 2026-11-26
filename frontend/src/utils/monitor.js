@@ -28,6 +28,18 @@ export const roleLabel = (role) => ROLE_LABELS[role] || role || '—'
 
 export const fmt = (n) => Number(n || 0).toLocaleString('zh-TW')
 
+export function fmtBytes(n) {
+  if (n == null) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let i = 0
+  let v = Number(n)
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i += 1
+  }
+  return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`
+}
+
 export function fmtUsd(n) {
   if (n == null) return '—'
   if (n > 0 && n < 0.01) return '< $0.01'

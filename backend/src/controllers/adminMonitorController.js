@@ -10,7 +10,7 @@ const handle = (fn) => async (req, res, next) => {
 };
 
 export const AdminMonitorController = {
-  getRules: (_req, res) => res.json(AdminMonitorService.getRules()),
+  getRules: handle(() => AdminMonitorService.getRulesWithLastSeen()),
   getOverview: handle((q) => AdminMonitorService.getOverview(q)),
   getTimeline: handle((q) => AdminMonitorService.getTimeline(q)),
   getAnomalies: handle((q) => AdminMonitorService.getAnomalies(q)),

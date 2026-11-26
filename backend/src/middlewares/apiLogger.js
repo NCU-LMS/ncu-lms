@@ -1,4 +1,4 @@
-import { appendApiLog, formatLocal } from "../utils/apiLogFile.js";
+import { appendApiLog, closeApiLog, formatLocal } from "../utils/apiLogFile.js";
 import { runWithRequest, routePattern } from "../utils/requestContext.js";
 import { AdminMonitorModel } from "../models/adminMonitorModel.js";
 
@@ -12,11 +12,29 @@ import { AdminMonitorModel } from "../models/adminMonitorModel.js";
 
 const FLUSH_INTERVAL_MS = 10 * 1000;
 
-/** 管理員看監控頁本身的請求不記，避免自動更新灌爆紀錄；非管理員來打、或出錯的仍然要記 */
+/** 網址最多記這麼長，避免有人塞超長網址把 log 檔灌大 */
+const MAX_PATH_LENGTH = 512;
+
+/**
+ * 管理員看監控頁的請求：仍寫進 log 檔當稽核紀錄（誰在什麼時候看了監控資料），
+ * 但不算進統計，避免自動更新把呼叫量灌高。非管理員來打、或出錯的照常統計。
+ */
 const MONITOR_PREFIX = "/api/admin/monitor";
 
 function isOwnMonitorRequest(path, req, status) {
   return path.startsWith(MONITOR_PREFIX) && req.user?.role === "admin" && status < 400;
+}
+
+/**
+ * 這些 API 沒有登入身分，記下 body 裡「被嘗試的帳號」，事後才查得到是哪個帳號被試、被重設。
+ * 只取 username，絕不記密碼或其他欄位。
+ */
+const TARGET_USER_ROUTES = new Set(["POST /api/auth/login", "POST /api/auth/forgot-password"]);
+
+function targetUserOf(req, path) {
+  if (!TARGET_USER_ROUTES.has(`${req.method} ${path}`)) return null;
+  const username = req.body?.username;
+  return typeof username === "string" && username.trim() ? username.trim().slice(0, 128) : null;
 }
 
 /** 沒對到路由時，統計表用這些名稱歸類（實際網址仍會寫進 log 檔） */
@@ -62,10 +80,19 @@ export function startApiStatsFlusher() {
   flushTimer.unref();
 }
 
+/** 關機前呼叫：把還沒寫進資料庫的統計寫完、log 檔關好，避免掉最後幾秒的資料 */
+export async function shutdownApiLogger() {
+  clearInterval(flushTimer);
+  flushTimer = null;
+  await flushApiStats();
+  await closeApiLog();
+}
+
 export function apiLogger(req, res, next) {
-  const path = String(req.originalUrl || "").split("?")[0];
+  const fullPath = String(req.originalUrl || "").split("?")[0];
   // OPTIONS 是瀏覽器跨網域的 CORS 預檢，不是真正的 API 呼叫
-  if (!path.startsWith("/api/") || req.method === "OPTIONS") return next();
+  if (!fullPath.startsWith("/api/") || req.method === "OPTIONS") return next();
+  const path = fullPath.length > MAX_PATH_LENGTH ? `${fullPath.slice(0, MAX_PATH_LENGTH)}…（已截斷）` : fullPath;
 
   const startedAt = new Date();
   const start = process.hrtime.bigint();
@@ -83,7 +110,7 @@ export function apiLogger(req, res, next) {
     const ms = Math.round(Number(process.hrtime.bigint() - start) / 1e6);
     // 連線在回應完成前就斷了（使用者關頁面、逾時），比照 nginx 記成 499
     const status = res.writableFinished ? res.statusCode : 499;
-    if (isOwnMonitorRequest(path, req, status)) return;
+    const auditOnly = isOwnMonitorRequest(fullPath, req, status);
     const route = routePattern(req);
     const username = req.user?.username || "";
     const role = req.user?.role || "";
@@ -101,12 +128,16 @@ export function apiLogger(req, res, next) {
       role: role || null,
       ip,
     };
+    const targetUser = targetUserOf(req, fullPath);
+    if (targetUser) entry.targetUser = targetUser;
+    if (auditOnly) entry.audit = true;
     if (status >= 400) {
       entry.message = res.locals.apiLogMessage || null;
       // errorHandler 回給前端的是通用訊息，真正的錯誤原因另外記
       if (res.locals.apiLogError) entry.error = res.locals.apiLogError;
     }
     appendApiLog(entry);
+    if (auditOnly) return;
 
     addToStats({
       bucket: ts.slice(0, 16) + ":00",

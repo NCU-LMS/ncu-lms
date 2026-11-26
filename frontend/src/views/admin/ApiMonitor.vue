@@ -28,7 +28,7 @@
           type="button"
           class="bg-[#337ab7] text-white px-5 py-2 rounded hover:bg-[#285e8e] transition-colors disabled:opacity-60"
           :disabled="loading"
-          @click="loadAll"
+          @click="loadAll()"
         >
           查詢
         </button>
@@ -41,11 +41,14 @@
     </div>
 
     <!-- 總覽數字 -->
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
       <div v-for="tile in tiles" :key="tile.label" class="bg-white border p-4">
         <div class="text-xs text-gray-500">{{ tile.label }}</div>
         <div class="text-2xl font-bold mt-1 tabular-nums" :class="tile.alert ? 'text-red-700' : 'text-gray-800'">
           {{ tile.value }}
+        </div>
+        <div v-if="tile.sub" class="text-xs mt-0.5" :class="tile.alert ? 'text-red-700' : 'text-gray-500'">
+          {{ tile.sub }}
         </div>
       </div>
     </div>
@@ -120,7 +123,10 @@
                     <span class="inline-block px-2 py-0.5 rounded bg-red-50 text-red-700 text-xs font-medium whitespace-nowrap">
                       ⚠ {{ v.rule }}
                     </span>
-                    <div class="text-xs text-gray-600 mt-0.5 whitespace-nowrap">
+                    <div v-if="v.kind === 'event'" class="text-xs text-gray-600 mt-0.5 whitespace-nowrap">
+                      共 {{ fmt(v.total) }} 次，最近一次 {{ v.lastAt }}
+                    </div>
+                    <div v-else class="text-xs text-gray-600 mt-0.5 whitespace-nowrap">
                       峰值 {{ fmt(v.peak) }}／分（門檻 {{ v.threshold }}），超標 {{ v.minutes }} 分鐘
                     </div>
                   </div>
@@ -226,12 +232,16 @@
     <!-- 門檻設定 -->
     <details class="bg-white p-6 border text-sm">
       <summary class="font-bold cursor-pointer">目前的異常門檻（寫在 backend/src/config/monitorRules.js）</summary>
-      <div class="mt-4 grid md:grid-cols-2 gap-6">
+      <p class="text-xs text-gray-500 mt-3">
+        「最後一次呼叫」一直顯示「從未出現」的規則，可能是路由改名了，請確認規則的 route 是否正確。
+      </p>
+      <div class="mt-4 flex flex-col gap-6">
         <table class="w-full">
           <thead>
-            <tr class="text-left text-gray-600 border-b">
+            <tr class="text-left text-gray-600 border-b whitespace-nowrap">
               <th class="py-1.5">重點 API</th>
               <th class="py-1.5 text-right">每分鐘上限</th>
+              <th class="py-1.5 text-right">最後一次呼叫</th>
             </tr>
           </thead>
           <tbody>
@@ -240,13 +250,22 @@
                 {{ r.label }}
                 <div class="text-xs text-gray-500 font-mono">{{ r.method }} {{ r.route }}</div>
               </td>
-              <td class="py-1.5 text-right tabular-nums">{{ r.perMinute }}</td>
+              <td class="py-1.5 text-right tabular-nums align-top">
+                {{ r.perMinute }}
+                <div v-if="r.alertOnSuccess" class="text-xs text-gray-500 whitespace-nowrap">且每次成功都列出</div>
+              </td>
+              <td class="py-1.5 text-right text-xs align-top whitespace-nowrap">
+                <span v-if="r.lastSeen" class="text-gray-600">{{ r.lastSeen }}</span>
+                <span v-else class="text-amber-800" title="一直沒出現的話，可能是路由改名了，規則的 route 要跟著改">
+                  從未出現
+                </span>
+              </td>
             </tr>
           </tbody>
         </table>
-        <table class="w-full self-start">
+        <table class="w-full max-w-md">
           <thead>
-            <tr class="text-left text-gray-600 border-b">
+            <tr class="text-left text-gray-600 border-b whitespace-nowrap">
               <th class="py-1.5">通用門檻（所有 API）</th>
               <th class="py-1.5 text-right">每分鐘上限</th>
             </tr>
@@ -276,7 +295,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import api from '@/api/client.js'
 import LineChart from '@/components/admin/LineChart.vue'
 import ApiLogTable from '@/components/admin/ApiLogTable.vue'
-import { actorLabel, fmt, lastHours, roleLabel, toInputValue } from '@/utils/monitor.js'
+import { actorLabel, fmt, fmtBytes, lastHours, roleLabel, toInputValue } from '@/utils/monitor.js'
 
 const inputClass =
   'bg-white border border-gray-300 rounded px-2.5 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-blue-400'
@@ -332,8 +351,26 @@ const tiles = computed(() => {
     { label: '伺服器錯誤（5xx）', value: fmt(t.serverErrors), alert: t.serverErrors > 0 },
     { label: '呼叫者（帳號 / IP）', value: fmt(t.actors) },
     { label: '異常用戶', value: fmt(anomalies.value.length), alert: anomalies.value.length > 0 },
+    storageTile(overview.value.storage),
   ]
 })
+
+// log 永久保留：剩不到 LOW_DISK_BYTES 或寫入塞車丟過紀錄就標紅
+const LOW_DISK_BYTES = 5 * 1024 ** 3
+
+function storageTile(s) {
+  if (!s) return { label: 'Log 所在硬碟剩餘', value: '—' }
+  const dropped = s.droppedSinceStart > 0
+  const low = s.freeBytes != null && s.freeBytes < LOW_DISK_BYTES
+  return {
+    label: 'Log 所在硬碟剩餘',
+    value: fmtBytes(s.freeBytes),
+    sub: dropped
+      ? `寫入塞車，已丟棄 ${fmt(s.droppedSinceStart)} 筆紀錄`
+      : `log 共 ${fmtBytes(s.logBytes)}（${fmt(s.logFiles)} 個檔）`,
+    alert: dropped || low,
+  }
+}
 
 const chartLabels = computed(() =>
   timeline.value.points.map((p) => (timeline.value.interval >= 1440 ? p.t.slice(5, 10) : p.t.slice(5))),
@@ -367,7 +404,11 @@ async function loadErrors() {
   }
 }
 
-async function loadAll() {
+/**
+ * withErrors：錯誤紀錄要掃描當天整個 log 檔，被攻擊時檔案最大、最吃資源，
+ * 所以自動更新不重讀，只有按「查詢」、換日期或層級時才讀。
+ */
+async function loadAll(withErrors = true) {
   if (preset.value) range.value = lastHours(preset.value)
   loading.value = true
   error.value = ''
@@ -377,7 +418,7 @@ async function loadAll() {
       api.get('/api/admin/monitor/overview', { params }),
       api.get('/api/admin/monitor/anomalies', { params }),
       loadTimeline(),
-      loadErrors(),
+      withErrors ? loadErrors() : null,
     ])
     overview.value = ov.data
     anomalies.value = an.data.items
@@ -435,7 +476,7 @@ function toggleDetail(item) {
 let timer = null
 watch(autoRefresh, (on) => {
   clearInterval(timer)
-  timer = on ? setInterval(loadAll, 30 * 1000) : null
+  timer = on ? setInterval(() => loadAll(false), 30 * 1000) : null
 })
 
 onMounted(async () => {
