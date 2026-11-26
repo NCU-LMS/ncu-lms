@@ -2,10 +2,10 @@ import { pool } from "../config/db.js";
 
 export const HomeworkModel = {
   // 建立作業主檔 (需傳入 connection 以支援 Transaction)
-  async createHomework(connection, courseId, title, deadline, description, isGroupHomework = false) {
+  async createHomework(connection, courseId, title, deadline, description, isGroupHomework = false, allowLateSubmission = false) {
     const [result] = await connection.execute(
-      "INSERT INTO homeworks (course_id, title, deadline, description, attachments_json, is_group_homework) VALUES (?, ?, ?, ?, ?, ?)",
-      [courseId, title, deadline, description || '', "[]", isGroupHomework ? 1 : 0]
+      "INSERT INTO homeworks (course_id, title, deadline, description, attachments_json, is_group_homework, allow_late_submission) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [courseId, title, deadline, description || '', "[]", isGroupHomework ? 1 : 0, allowLateSubmission ? 1 : 0]
     );
     return result.insertId;
   },
@@ -17,17 +17,17 @@ export const HomeworkModel = {
     );
   },
 
-  async updateHomeworkById(connection, hwId, { title, deadline, description, resetGradeNotice = false }) {
-    if (resetGradeNotice) {
-      await connection.execute(
-        "UPDATE homeworks SET title = ?, deadline = ?, description = ?, grade_notified_at = NULL WHERE id = ?",
-        [title, deadline, description, hwId]
-      );
-      return;
-    }
+  async updateHomeworkById(
+    connection,
+    hwId,
+    { title, deadline, description, isGroupHomework = false, allowLateSubmission = false, resetGradeNotice = false },
+  ) {
     await connection.execute(
-      "UPDATE homeworks SET title = ?, deadline = ?, description = ?, is_group_homework = ? WHERE id = ?",
-      [title, deadline, description, isGroupHomework ? 1 : 0, hwId]
+      `UPDATE homeworks
+       SET title = ?, deadline = ?, description = ?, is_group_homework = ?, allow_late_submission = ?
+           ${resetGradeNotice ? ", grade_notified_at = NULL" : ""}
+       WHERE id = ?`,
+      [title, deadline, description, isGroupHomework ? 1 : 0, allowLateSubmission ? 1 : 0, hwId]
     );
   },
 
@@ -154,17 +154,20 @@ export const HomeworkModel = {
     const [rows] = await pool.execute(
       `
       SELECT
-        id,
-        answer_text,
-        file_name,
-        file_path,
-        files_json,
-        score,
-        feedback,
-        graded_details,
-        is_submitted
-      FROM homework_submissions
-      WHERE homework_id = ? AND student_id = ?
+        hs.id,
+        hs.answer_text,
+        hs.file_name,
+        hs.file_path,
+        hs.files_json,
+        hs.score,
+        hs.feedback,
+        hs.graded_details,
+        hs.is_submitted,
+        hs.submitted_at,
+        (h.deadline IS NOT NULL AND hs.submitted_at > h.deadline) AS is_late
+      FROM homework_submissions hs
+      JOIN homeworks h ON h.id = hs.homework_id
+      WHERE hs.homework_id = ? AND hs.student_id = ?
       `,
       [hwId, studentId]
     );
@@ -211,7 +214,16 @@ export const HomeworkModel = {
     return rows[0]?.id;
   },
 
-  async saveSubmissionPayload(hwId, studentId, answerText, filesJson, legacyFileName, legacyFilePath) {
+  /** 在 transaction 中鎖住學生這份繳交，回傳是否已批改（還沒有繳交紀錄時為 false） */
+  async lockSubmissionForUpdate(hwId, studentId, conn) {
+    const [rows] = await conn.execute(
+      "SELECT graded_at FROM homework_submissions WHERE homework_id = ? AND student_id = ? FOR UPDATE",
+      [hwId, studentId]
+    );
+    return { graded: rows[0]?.graded_at != null };
+  },
+
+  async saveSubmissionPayload(hwId, studentId, answerText, filesJson, legacyFileName, legacyFilePath, conn = pool) {
     const sql = `
       INSERT INTO homework_submissions
         (homework_id, student_id, answer_text, file_name, file_path, files_json, is_submitted)
@@ -224,7 +236,7 @@ export const HomeworkModel = {
         is_submitted = 1,
         submitted_at = CURRENT_TIMESTAMP
     `;
-    await pool.execute(sql, [
+    await conn.execute(sql, [
       hwId,
       studentId,
       answerText || null,
@@ -232,19 +244,24 @@ export const HomeworkModel = {
       legacyFilePath,
       filesJson,
     ]);
-    const [rows] = await pool.execute(
+    const [rows] = await conn.execute(
       "SELECT id FROM homework_submissions WHERE homework_id = ? AND student_id = ?",
       [hwId, studentId]
     );
     return rows[0]?.id;
   },
 
-  /** 學生收回作業：保留作答內容與檔案，僅標記為未繳交 */
+  /**
+   * 學生收回作業：保留作答內容與檔案，僅標記為未繳交。
+   * 條件寫在 WHERE 裡，老師在檢查之後才批改也不會被收回；回傳是否真的收回
+   */
   async markSubmissionUnsubmitted(hwId, studentId) {
-    await pool.execute(
-      "UPDATE homework_submissions SET is_submitted = 0 WHERE homework_id = ? AND student_id = ?",
+    const [result] = await pool.execute(
+      `UPDATE homework_submissions SET is_submitted = 0
+       WHERE homework_id = ? AND student_id = ? AND is_submitted = 1 AND graded_at IS NULL`,
       [hwId, studentId]
     );
+    return result.affectedRows > 0;
   },
 
   async deleteSubmission(hwId, studentId) {
@@ -273,8 +290,10 @@ export const HomeworkModel = {
         hs.answer_text as answerText,
         hs.file_name as fileName,
         hs.file_path as filePath,
-        hs.files_json as filesJson
+        hs.files_json as filesJson,
+        (h.deadline IS NOT NULL AND hs.submitted_at > h.deadline) AS isLate
       FROM homework_submissions hs
+      JOIN homeworks h ON h.id = hs.homework_id
       LEFT JOIN students s ON s.student_id = hs.student_id
       WHERE hs.homework_id = ? AND hs.is_submitted = 1
       `,
@@ -287,7 +306,8 @@ export const HomeworkModel = {
   async getSubmissionDetail(submissionId) {
     const [rows] = await pool.execute(
       `SELECT hs.*, hs.student_id as studentId, s.name as studentName, hs.submitted_at as submittedAt, hs.answer_text as answerText,
-              h.title as homeworkTitle, h.course_id as courseCode
+              h.title as homeworkTitle, h.course_id as courseCode,
+              (h.deadline IS NOT NULL AND hs.submitted_at > h.deadline) AS isLate
        FROM homework_submissions hs
        JOIN homeworks h ON h.id = hs.homework_id
        LEFT JOIN students s ON s.student_id = hs.student_id

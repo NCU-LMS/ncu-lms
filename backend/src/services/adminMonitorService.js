@@ -220,7 +220,7 @@ export const AdminMonitorService = {
     ]);
 
     // actor → 規則名稱 → { 種類, 超標分鐘數, 峰值, 總次數, 門檻, 最近一次 }
-    // kind：rate = 每分鐘超過門檻；event = 只要發生就列出（例如以代碼重設密碼成功）
+    // kind：rate = 每分鐘超過門檻；event = 只要發生就列出（例如以驗證碼重設密碼成功）
     const hits = new Map();
     const hit = (actor, name, threshold, value, t, kind = "rate") => {
       if (!hits.has(actor)) hits.set(actor, new Map());

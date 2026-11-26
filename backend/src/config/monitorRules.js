@@ -15,15 +15,26 @@
 export const WATCHED_APIS = [
   // 登入相關：沒登入，以 IP 計；被嘗試的帳號另外記在 log 檔的 targetUser
   { label: "登入", method: "POST", route: "/api/auth/login", perMinute: 10 },
-  // 忘記密碼頁：輸入帳號與重設代碼後「直接」改掉密碼（不寄信），每次成功都是一次密碼被改
+  // 忘記密碼第一步：寄 6 位數驗證碼到信箱。同一帳號已有 15 分鐘間隔與每日上限，
+  // 這裡抓的是同一個 IP 短時間對很多信箱寄信（洗信、試探哪些信箱有帳號）
+  { label: "寄送重設密碼驗證信", method: "POST", route: "/api/auth/forgot-password", perMinute: 3 },
+  // 忘記密碼第二步：信箱 + 驗證碼改密碼。單一帳號輸錯 3 次會鎖定，但換帳號猜不會被擋；
+  // 每次成功都是一次密碼被改，全部列出
   {
-    label: "以代碼重設密碼",
+    label: "以驗證碼重設密碼",
     method: "POST",
-    route: "/api/auth/forgot-password",
-    perMinute: 3,
+    route: "/api/auth/reset-password",
+    perMinute: 5,
     alertOnSuccess: true,
   },
-  { label: "以信件連結重設密碼", method: "POST", route: "/api/auth/reset-password", perMinute: 5 },
+  // 管理員解除忘記密碼鎖定，每次都列出供事後查核
+  {
+    label: "解除忘記密碼鎖定",
+    method: "POST",
+    route: "/api/auth/accounts/unlock-password-reset",
+    perMinute: 5,
+    alertOnSuccess: true,
+  },
 
   // 會呼叫 OpenAI、花錢的功能
   { label: "課程 AI 助理提問", method: "POST", route: "/api/courses/:course/ai-assistant/ask", perMinute: 6, ai: true },

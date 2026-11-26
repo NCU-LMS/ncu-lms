@@ -23,7 +23,7 @@
           <td class="px-3 py-2">
             <div class="font-mono text-xs whitespace-normal break-all max-w-[480px]">{{ e.method }} {{ e.path }}</div>
             <div v-if="e.route && e.route !== e.path" class="text-xs text-gray-400 font-mono">{{ e.route }}</div>
-            <div v-if="e.targetUser" class="text-xs text-gray-600">嘗試的帳號：{{ e.targetUser }}</div>
+            <div v-if="e.targetUser" class="text-xs text-gray-600">嘗試的帳號／信箱：{{ e.targetUser }}</div>
             <div v-if="e.audit" class="text-xs text-gray-500">管理員查看監控資料（稽核紀錄）</div>
           </td>
           <td v-if="showActor" class="px-3 py-2 text-xs">

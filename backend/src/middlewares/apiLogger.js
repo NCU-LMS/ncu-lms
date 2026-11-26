@@ -27,14 +27,22 @@ function isOwnMonitorRequest(path, req, status) {
 
 /**
  * 這些 API 沒有登入身分，記下 body 裡「被嘗試的帳號」，事後才查得到是哪個帳號被試、被重設。
- * 只取 username，絕不記密碼或其他欄位。
+ * 只取帳號或信箱，絕不記密碼、驗證碼或其他欄位。
  */
-const TARGET_USER_ROUTES = new Set(["POST /api/auth/login", "POST /api/auth/forgot-password"]);
+const TARGET_USER_ROUTES = {
+  "POST /api/auth/login": (body) => body?.username,
+  // 忘記密碼兩步驟都用信箱（寄信那支也接受舊欄位 username）
+  "POST /api/auth/forgot-password": (body) => body?.email ?? body?.username,
+  "POST /api/auth/reset-password": (body) => body?.email,
+  // 管理員解鎖的對象
+  "POST /api/auth/accounts/unlock-password-reset": (body) => body?.username,
+};
 
 function targetUserOf(req, path) {
-  if (!TARGET_USER_ROUTES.has(`${req.method} ${path}`)) return null;
-  const username = req.body?.username;
-  return typeof username === "string" && username.trim() ? username.trim().slice(0, 128) : null;
+  const pick = TARGET_USER_ROUTES[`${req.method} ${path}`];
+  if (!pick) return null;
+  const value = pick(req.body);
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, 128) : null;
 }
 
 /** 沒對到路由時，統計表用這些名稱歸類（實際網址仍會寫進 log 檔） */
