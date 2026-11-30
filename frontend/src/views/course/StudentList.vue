@@ -21,7 +21,7 @@ const user = ref({
 
 //驗證登入身分與權限
 const loadUser = async () => {
-  const stored = localStorage.getItem("user")
+  const stored = localStorage.getItem("user") || sessionStorage.getItem("user")
   if (!stored) {
     router.push('/')
     return
@@ -62,12 +62,12 @@ const manualForm = ref({
 })
 const isSubmitting = ref(false)
 
-// 3. 觸發隱藏的檔案上傳輸入框
+// 打開隱藏的檔案上傳輸入框
 const triggerFileInput = () => {
   fileInput.value.click()
 }
 
-// 4. 核心：選擇 Excel 檔案後，透過 api.post 進行同步
+// 選擇 Excel 檔案後，透過 api.post 進行同步
 const handleFileChange = async (event) => {
   const file = event.target.files[0]
   if (!file) return
@@ -116,21 +116,6 @@ const formatRole = (role) => {
 const formatDate = (raw) => new Date(raw).toLocaleDateString()
 
 // 勾選：把這位學生升為這門課的助教；取消勾選則變回一般修課學生
-const toggleTa = async (student, checked) => {
-  togglingTa.value = student.student_id
-  try {
-    await api.post(`/api/courses/${courseCode}/studentlist/update`, {
-      studentId: student.student_id,
-      role: checked ? 'ta' : 'student'
-    })
-    refreshCourseInfo() // 側欄的助教名單要跟著更新
-  } catch (err) {
-    alert(err.response?.data?.message || "更新助教身分失敗")
-  } finally {
-    await fetchStudents()
-    togglingTa.value = ''
-  }
-}
 
 // 學生忘記密碼時驗證碼輸錯 3 次會被鎖定，由老師／助教在這裡解鎖
 const unlocking = ref('')
@@ -166,10 +151,11 @@ const handleManualSubmit = async () => {
     showAddModal.value = false
     manualForm.value.studentId = ''
     manualForm.value.role = 'student'
-    await fetchStudents()
   } catch (err) {
     alert(err.response?.data?.message || "操作失敗，請檢查學號是否存在")
   } finally {
+    refreshCourseInfo()
+    await fetchStudents()
     isSubmitting.value = false
   }
 }
@@ -237,6 +223,7 @@ onMounted(async () => {
               v-model="manualForm.role" 
               class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#337ab7]"
             >
+              <option value="ta">助教</option>
               <option value="student">修課學生</option>
               <option value="external">校外加選</option>
               <option value="auditor">旁聽生</option>
