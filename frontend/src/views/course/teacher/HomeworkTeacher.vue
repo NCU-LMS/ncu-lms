@@ -22,7 +22,9 @@
         </div>
       </div>
       <div class="text-[15px] text-gray-600 flex gap-6">
+        <span v-if="isGroupHomework">每組共用一份繳交與成績</span>
         <span>截止日期：{{ homeworkDeadline }}</span>
+        <span v-if="allowLateSubmission" class="text-orange-600">開放補交</span>
         <span class="font-bold text-[#337ab7]">{{ progressText }}</span>
       </div>
     </div>
@@ -38,7 +40,7 @@
           :disabled="attachmentDownloading[i]"
           @click="onDownloadAttachment(att, i)"
         >
-          📎 {{ att.file_name || att.fileName || '附件' }}{{ attachmentDownloading[i] ? '（下載中...）' : '' }}
+          <AttachmentIcon /> {{ att.file_name || att.fileName || '附件' }}{{ attachmentDownloading[i] ? '（下載中...）' : '' }}
         </button>
       </div>
     </div>
@@ -47,7 +49,7 @@
       <div class="bg-gray-100 px-5 py-3 border-b font-bold text-gray-700">作業題目與要求</div>
       <div class="p-5 space-y-4">
         <div v-for="(q, index) in questions" :key="q.id || index" class="border rounded-lg p-4 bg-gray-50">
-          <h4 class="font-bold text-[#337ab7] mb-2 text-[16px]">{{ q.title }}</h4>
+          <h4 class="font-bold text-[#337ab7] mb-2 text-[16px] break-words">{{ q.title }}</h4>
           <p class="text-[15px] text-gray-700 mb-3 whitespace-pre-line">{{ q.description || '（無題目說明）' }}</p>
 
           <div v-if="q.has_attachment && q.file_path" class="flex items-start gap-2 border-t pt-3 mt-1 border-gray-200">
@@ -68,7 +70,7 @@
 
     <div class="bg-white border rounded shadow-sm overflow-hidden">
       <div class="bg-gray-100 px-5 py-3 border-b font-bold text-gray-700 flex justify-between items-center flex-wrap gap-2">
-        <span>學生繳交清單</span>
+        <span>{{ isGroupHomework ? '小組繳交清單' : '學生繳交清單' }}</span>
         <div class="flex gap-2">
           <button
             type="button"
@@ -92,7 +94,7 @@
       <table class="w-full text-left text-[15px]">
         <thead class="bg-gray-50 text-gray-700 border-b">
           <tr>
-            <th class="p-3 pl-5">學號</th>
+            <th class="p-3 pl-5">{{ isGroupHomework ? '小組' : '學生' }}</th>
             <th class="p-3">繳交時間</th>
             <th class="p-3">成績</th>
             <th class="p-3 pr-5">操作</th>
@@ -102,11 +104,14 @@
           <tr v-for="sub in submissions" :key="sub.id" class="hover:bg-blue-50 transition-colors">
             <td class="p-3 pl-5 font-bold text-gray-800">
               {{ sub.studentName || '未命名' }}
-              <span class="block text-xs font-normal text-gray-500">{{ sub.studentId }}</span>
+              <span v-if="!isGroupHomework" class="block text-xs font-normal text-gray-500">{{ sub.studentId }}</span>
             </td>
-            <td class="p-3 text-gray-500 text-sm">{{ sub.uploadedAt }}</td>
+            <td class="p-3 text-gray-500 text-sm">
+              {{ sub.uploadedAt }}
+              <span v-if="sub.isLate" class="ml-1 inline-block text-xs font-bold text-red-600 bg-red-50 border border-red-200 rounded px-1.5 py-0.5">遲交</span>
+            </td>
             <td class="p-3">
-              <span v-if="sub.score" class="font-bold text-green-600 text-lg">{{ sub.score }}</span>
+              <span v-if="sub.score !== null && sub.score !== undefined && sub.score !== ''" class="font-bold text-green-600 text-lg">{{ sub.score }}</span>
               <span v-else class="text-red-500 font-bold text-sm">未批改</span>
             </td>
             <td class="p-3 pr-5">
@@ -115,7 +120,7 @@
                   @click="router.push(`/course/${courseId}/homework/${hwId}/grade/${sub.id}`)"
                   class="bg-blue-50 border border-blue-200 text-blue-700 px-4 py-1.5 text-sm font-bold rounded hover:bg-blue-100 transition-colors"
                 >
-                  {{ sub.score ? '重新批改' : '批改' }}
+                  {{ sub.score !== null && sub.score !== undefined && sub.score !== '' ? '重新批改' : '批改' }}
                 </button>
                 <button
                   type="button"
@@ -140,7 +145,11 @@
     >
       <div class="bg-white rounded-lg shadow-xl max-w-3xl w-full max-h-[82vh] overflow-hidden flex flex-col border">
         <div class="px-4 py-3 border-b font-bold text-gray-800 flex justify-between items-center">
-          <span>學生 {{ currentHistory?.submission?.studentId || '' }}：評分/修正完整歷程</span>
+          <span>
+            {{ currentHistory?.submission?.groupId
+              ? `小組 ${currentHistory.submission.studentName || ''}`
+              : `學生 ${currentHistory?.submission?.studentId || ''}` }}：評分/修正完整歷程
+          </span>
           <button type="button" class="text-gray-500 hover:text-gray-800 text-xl leading-none" @click="historyModalOpen = false">×</button>
         </div>
         <div class="p-4 overflow-y-auto space-y-3 text-sm">
@@ -211,6 +220,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@/api/client.js'
 import { downloadFile, downloadApi } from '@/utils/files.js'
+import AttachmentIcon from '@/components/AttachmentIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -219,6 +229,8 @@ const hwId = route.params.hwId
 
 const homeworkTitle = ref('')
 const homeworkDeadline = ref('')
+const isGroupHomework = ref(false)
+const allowLateSubmission = ref(false)
 const homeworkAttachments = ref([])
 const questions = ref([])
 const submissions = ref([])
@@ -255,7 +267,7 @@ const onDownloadQuestion = async (q) => {
 const formatDate = (raw) => (raw ? new Date(raw).toLocaleString() : '-')
 const progressText = computed(() => {
   const total = submissions.value.length
-  const graded = submissions.value.filter((s) => s.score).length
+  const graded = submissions.value.filter((s) => s.score !== null && s.score !== undefined && s.score !== '').length
   return `批改進度：${graded} / ${total} 份`
 })
 
@@ -309,6 +321,8 @@ const loadData = async () => {
 
     homeworkTitle.value = hw.title
     homeworkDeadline.value = formatDate(hw.deadline)
+    isGroupHomework.value = Boolean(hw.is_group_homework)
+    allowLateSubmission.value = Boolean(hw.allow_late_submission)
     questions.value = hw.questions || []
     const raw = hw.attachments
     if (Array.isArray(raw) && raw.length) homeworkAttachments.value = raw
@@ -318,6 +332,7 @@ const loadData = async () => {
     submissions.value = subs.map((s) => ({
       ...s,
       uploadedAt: formatDate(s.submittedAt),
+      isLate: Boolean(Number(s.isLate)),
     }))
   } catch (error) {
     alert(error.response?.data?.message || error.message)

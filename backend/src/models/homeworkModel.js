@@ -2,10 +2,10 @@ import { pool } from "../config/db.js";
 
 export const HomeworkModel = {
   // 建立作業主檔 (需傳入 connection 以支援 Transaction)
-  async createHomework(connection, courseId, title, deadline, description, isGroupHomework = false) {
+  async createHomework(connection, courseId, title, deadline, description, isGroupHomework = false, allowLateSubmission = false) {
     const [result] = await connection.execute(
-      "INSERT INTO homeworks (course_id, title, deadline, description, attachments_json, is_group_homework) VALUES (?, ?, ?, ?, ?, ?)",
-      [courseId, title, deadline, description || '', "[]", isGroupHomework ? 1 : 0]
+      "INSERT INTO homeworks (course_id, title, deadline, description, attachments_json, is_group_homework, allow_late_submission) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [courseId, title, deadline, description || '', "[]", isGroupHomework ? 1 : 0, allowLateSubmission ? 1 : 0]
     );
     return result.insertId;
   },
@@ -17,17 +17,17 @@ export const HomeworkModel = {
     );
   },
 
-  async updateHomeworkById(connection, hwId, { title, deadline, description, resetGradeNotice = false }) {
-    if (resetGradeNotice) {
-      await connection.execute(
-        "UPDATE homeworks SET title = ?, deadline = ?, description = ?, grade_notified_at = NULL WHERE id = ?",
-        [title, deadline, description, hwId]
-      );
-      return;
-    }
+  async updateHomeworkById(
+    connection,
+    hwId,
+    { title, deadline, description, isGroupHomework = false, allowLateSubmission = false, resetGradeNotice = false },
+  ) {
     await connection.execute(
-      "UPDATE homeworks SET title = ?, deadline = ?, description = ?, is_group_homework = ? WHERE id = ?",
-      [title, deadline, description, isGroupHomework ? 1 : 0, hwId]
+      `UPDATE homeworks
+       SET title = ?, deadline = ?, description = ?, is_group_homework = ?, allow_late_submission = ?
+           ${resetGradeNotice ? ", grade_notified_at = NULL" : ""}
+       WHERE id = ?`,
+      [title, deadline, description, isGroupHomework ? 1 : 0, allowLateSubmission ? 1 : 0, hwId]
     );
   },
 
@@ -128,10 +128,13 @@ export const HomeworkModel = {
     }
   },
 
-  async getHomeworksByCourse(courseId) {
+  async getHomeworksByCourse(courseId, includeGroupHomework = false) {
     const [rows] = await pool.execute(
-      "SELECT id, title, deadline, description FROM homeworks WHERE course_id = ? ORDER BY id DESC",
-      [courseId]
+      `SELECT id, title, deadline, description, is_group_homework
+       FROM homeworks
+       WHERE course_id = ? AND (? = 1 OR is_group_homework = 0)
+       ORDER BY id DESC`,
+      [courseId, includeGroupHomework ? 1 : 0]
     );
     return rows;
   },
@@ -150,23 +153,22 @@ export const HomeworkModel = {
   },
 
   // 學生端：取得繳交紀錄
-  async getStudentSubmission(hwId, studentId) {
+  async getStudentSubmission(hwId, studentId, groupId = null) {
+    const ownerClause = groupId === null
+      ? "student_id = ? AND group_id IS NULL"
+      : "group_id = ?";
+    const params = groupId === null ? [hwId, studentId] : [hwId, groupId];
     const [rows] = await pool.execute(
       `
-      SELECT
-        id,
-        answer_text,
-        file_name,
-        file_path,
-        files_json,
-        score,
-        feedback,
-        graded_details,
-        is_submitted
-      FROM homework_submissions
-      WHERE homework_id = ? AND student_id = ?
+      SELECT hs.id, hs.answer_text, hs.file_name, hs.file_path, hs.files_json,
+             hs.score, hs.feedback, hs.graded_details, hs.graded_at, hs.is_submitted,
+             hs.submitted_at,
+             (h.deadline IS NOT NULL AND hs.submitted_at > h.deadline) AS is_late
+      FROM homework_submissions hs
+      JOIN homeworks h ON h.id = hs.homework_id
+      WHERE hs.homework_id = ? AND ${ownerClause.replace("student_id", "hs.student_id").replace("group_id", "hs.group_id")}
       `,
-      [hwId, studentId]
+      params,
     );
     return rows[0] || null;
   },
@@ -211,12 +213,37 @@ export const HomeworkModel = {
     return rows[0]?.id;
   },
 
-  async saveSubmissionPayload(hwId, studentId, answerText, filesJson, legacyFileName, legacyFilePath) {
+  /** 在 transaction 中鎖住學生或小組這份繳交，回傳是否已批改。 */
+  async lockSubmissionForUpdate(hwId, studentId, conn, groupId = null) {
+    const ownerClause = groupId === null
+      ? "student_id = ? AND group_id IS NULL"
+      : "group_id = ?";
+    const params = groupId === null ? [hwId, studentId] : [hwId, groupId];
+    const [rows] = await conn.execute(
+      `SELECT graded_at FROM homework_submissions
+       WHERE homework_id = ? AND ${ownerClause} FOR UPDATE`,
+      params,
+    );
+    return { graded: rows[0]?.graded_at != null };
+  },
+
+  async saveSubmissionPayload(
+    hwId,
+    studentId,
+    answerText,
+    filesJson,
+    legacyFileName,
+    legacyFilePath,
+    groupId = null,
+    conn = pool,
+  ) {
+    const ownerStudentId = groupId === null ? studentId : null;
     const sql = `
       INSERT INTO homework_submissions
-        (homework_id, student_id, answer_text, file_name, file_path, files_json, is_submitted)
-      VALUES (?, ?, ?, ?, ?, ?, 1)
+        (homework_id, student_id, group_id, answer_text, file_name, file_path, files_json, is_submitted)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
       ON DUPLICATE KEY UPDATE
+        group_id = VALUES(group_id),
         answer_text = VALUES(answer_text),
         file_name = VALUES(file_name),
         file_path = VALUES(file_path),
@@ -224,34 +251,45 @@ export const HomeworkModel = {
         is_submitted = 1,
         submitted_at = CURRENT_TIMESTAMP
     `;
-    await pool.execute(sql, [
+    await conn.execute(sql, [
       hwId,
-      studentId,
+      ownerStudentId,
+      groupId,
       answerText || null,
       legacyFileName,
       legacyFilePath,
       filesJson,
     ]);
-    const [rows] = await pool.execute(
-      "SELECT id FROM homework_submissions WHERE homework_id = ? AND student_id = ?",
-      [hwId, studentId]
+    const [rows] = await conn.execute(
+      `SELECT id FROM homework_submissions
+       WHERE homework_id = ? AND ${groupId === null ? "student_id = ? AND group_id IS NULL" : "group_id = ?"}`,
+      groupId === null ? [hwId, studentId] : [hwId, groupId],
     );
     return rows[0]?.id;
   },
 
-  /** 學生收回作業：保留作答內容與檔案，僅標記為未繳交 */
-  async markSubmissionUnsubmitted(hwId, studentId) {
-    await pool.execute(
-      "UPDATE homework_submissions SET is_submitted = 0 WHERE homework_id = ? AND student_id = ?",
-      [hwId, studentId]
+  /**
+   * 學生收回作業：保留作答內容與檔案，僅標記為未繳交。
+   * 條件寫在 WHERE 裡，老師在檢查之後才批改也不會被收回；回傳是否真的收回。
+   */
+  async markSubmissionUnsubmitted(hwId, studentId, groupId = null) {
+    const ownerClause = groupId === null
+      ? "student_id = ? AND group_id IS NULL"
+      : "group_id = ?";
+    const params = groupId === null ? [hwId, studentId] : [hwId, groupId];
+    const [result] = await pool.execute(
+      `UPDATE homework_submissions SET is_submitted = 0
+       WHERE homework_id = ? AND ${ownerClause} AND is_submitted = 1 AND graded_at IS NULL`,
+      params,
     );
+    return result.affectedRows > 0;
   },
 
-  async deleteSubmission(hwId, studentId) {
-    await pool.execute(
-      "DELETE FROM homework_submissions WHERE homework_id = ? AND student_id = ?",
-      [hwId, studentId]
-    );
+  async deleteSubmission(hwId, studentId, groupId = null) {
+    const sql = groupId === null
+      ? "DELETE FROM homework_submissions WHERE homework_id = ? AND student_id = ? AND group_id IS NULL"
+      : "DELETE FROM homework_submissions WHERE homework_id = ? AND group_id = ?";
+    await pool.execute(sql, groupId === null ? [hwId, studentId] : [hwId, groupId]);
   },
 
   // 老師端：取得單一作業的所有繳交清單
@@ -266,16 +304,20 @@ export const HomeworkModel = {
       SELECT
         hs.id,
         hs.student_id as studentId,
-        s.name as studentName,
+        COALESCE(g.name, s.name, hs.student_id) as studentName,
+        hs.group_id as groupId,
         hs.submitted_at as submittedAt,
         hs.score,
         hs.feedback,
         hs.answer_text as answerText,
         hs.file_name as fileName,
         hs.file_path as filePath,
-        hs.files_json as filesJson
+        hs.files_json as filesJson,
+        (h.deadline IS NOT NULL AND hs.submitted_at > h.deadline) AS isLate
       FROM homework_submissions hs
+      JOIN homeworks h ON h.id = hs.homework_id
       LEFT JOIN students s ON s.student_id = hs.student_id
+      LEFT JOIN course_groups g ON g.id = hs.group_id
       WHERE hs.homework_id = ? AND hs.is_submitted = 1
       `,
       [hwId]
@@ -286,11 +328,13 @@ export const HomeworkModel = {
   // 老師端：取得單一繳交的詳細內容
   async getSubmissionDetail(submissionId) {
     const [rows] = await pool.execute(
-      `SELECT hs.*, hs.student_id as studentId, s.name as studentName, hs.submitted_at as submittedAt, hs.answer_text as answerText,
-              h.title as homeworkTitle, h.course_id as courseCode
+      `SELECT hs.*, hs.student_id as studentId, COALESCE(g.name, s.name, hs.student_id) as studentName, hs.group_id as groupId, hs.submitted_at as submittedAt, hs.answer_text as answerText,
+              h.title as homeworkTitle, h.course_id as courseCode,
+              (h.deadline IS NOT NULL AND hs.submitted_at > h.deadline) AS isLate
        FROM homework_submissions hs
        JOIN homeworks h ON h.id = hs.homework_id
        LEFT JOIN students s ON s.student_id = hs.student_id
+       LEFT JOIN course_groups g ON g.id = hs.group_id
        WHERE hs.id = ?`,
       [submissionId]
     );

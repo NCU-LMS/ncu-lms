@@ -95,11 +95,37 @@ export const uploadSpreadsheet = multer({
   },
 });
 
+const ANNOUNCEMENT_EXTENSIONS = new Set([".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
+
+function announcementFileFilter(_req, file, cb) {
+  const ext = path.extname(file.originalname || "").toLowerCase();
+  const mime = String(file.mimetype || "").toLowerCase();
+  if (!ANNOUNCEMENT_EXTENSIONS.has(ext)) {
+    return cb(new Error("只允許上傳圖檔與 PDF"));
+  }
+  const isPdf = ext === ".pdf";
+  const mimeOk = isPdf
+    ? mime === "application/pdf" || mime === "application/x-pdf" || mime === "application/octet-stream" || mime === ""
+    : mime.startsWith("image/") || mime === "application/octet-stream" || mime === "";
+  if (!mimeOk) return cb(new Error("只允許上傳圖檔與 PDF"));
+  cb(null, true);
+}
+
+/** 公告附件：僅圖檔與 PDF */
+export const uploadAnnouncement = multer({
+  storage,
+  limits: { fileSize: MAX_GENERAL_FILE_BYTES, files: 10 },
+  fileFilter: announcementFileFilter,
+});
+
 // 討論區：維持僅 PDF、較小上限
 export const uploadPdf = multer({
   storage,
   fileFilter: (req, file, cb) => {
-    if (file.mimetype === "application/pdf") {
+    if (
+      file.mimetype === "application/pdf"
+      && path.extname(file.originalname || "").toLowerCase() === ".pdf"
+    ) {
       cb(null, true);
     } else {
       cb(new Error("只允許上傳 PDF 檔案"), false);
@@ -107,3 +133,30 @@ export const uploadPdf = multer({
   },
   limits: { fileSize: 10 * 1024 * 1024 },
 });
+
+export async function verifyPdfContent(req, _res, next) {
+  if (!req.file) return next();
+  let fileHandle;
+  try {
+    fileHandle = await fs.promises.open(req.file.path, "r");
+    const signature = Buffer.alloc(5);
+    const { bytesRead } = await fileHandle.read(signature, 0, signature.length, 0);
+    await fileHandle.close();
+    fileHandle = null;
+    if (bytesRead !== signature.length || signature.toString("ascii") !== "%PDF-") {
+      await fs.promises.unlink(req.file.path);
+      return next(new Error("只允許上傳 PDF 檔案"));
+    }
+    return next();
+  } catch (error) {
+    if (fileHandle) await fileHandle.close();
+    try {
+      await fs.promises.unlink(req.file.path);
+    } catch (cleanupError) {
+      if (cleanupError.code !== "ENOENT") {
+        console.error("[uploadPdf] 清理無效 PDF 失敗", cleanupError);
+      }
+    }
+    return next(error);
+  }
+}
