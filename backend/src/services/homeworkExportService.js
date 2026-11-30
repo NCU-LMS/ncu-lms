@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { ZipArchive } from "archiver";
 import { HomeworkModel } from "../models/homeworkModel.js";
 import { HomeworkService } from "./homeworkService.js";
-import { buildStudentPdf, concatPdfs } from "../utils/submissionPdf.js";
+import { buildStudentPdf, buildClassMergedPdf } from "../utils/submissionPdf.js";
 
 const uploadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../uploads");
 
@@ -55,13 +55,18 @@ function studentOfRow(row, questionCount) {
       };
     })
     .filter(Boolean);
-  const studentId = row.studentId || row.student_id;
+  const groupId = row.groupId || row.group_id || null;
+  const studentId = row.studentId || row.student_id || null;
+  const ownerId = groupId ? `小組 ${groupId}` : studentId;
   return {
-    studentId,
+    studentId: ownerId,
+    groupId,
     name: row.studentName || "",
     submittedAt: row.submittedAt || row.submitted_at,
     answers: parseJsonArray(row.answerText || row.answer_text).map((item) => String(item ?? "")),
-    folder: safeName(`${studentId || "student"}_${row.studentName || ""}`),
+    folder: safeName(groupId
+      ? `group_${groupId}_${row.studentName || ""}`
+      : `${studentId || "student"}_${row.studentName || ""}`),
     files,
   };
 }
@@ -79,7 +84,7 @@ export const HomeworkExportService = {
       student.pdf = await buildStudentPdf(homework, questions, student);
       students.push(student);
     }
-    const allPdf = students.length ? await concatPdfs(students.map((student) => student.pdf)) : null;
+    const allPdf = students.length ? await buildClassMergedPdf(homework, questions, students) : null;
     return { homework, students, allPdf };
   },
 
