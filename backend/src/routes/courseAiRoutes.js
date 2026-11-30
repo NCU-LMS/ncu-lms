@@ -2,7 +2,7 @@ import express from "express";
 import { requireRole } from "../middlewares/requireRole.js";
 import { CourseAiController } from "../controllers/courseAiController.js";
 
-const router = express.Router();
+const router = express.Router({ mergeParams: true });
 
 const studentSide = requireRole("student", "ta");
 
