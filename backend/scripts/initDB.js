@@ -323,6 +323,20 @@ const initDB = async () => {
             FOREIGN KEY (parentId) REFERENCES AIQuizComments(id) ON DELETE CASCADE
         )
     `);
+
+    //site_announcements 建立
+    await pool.execute(`
+        CREATE TABLE IF NOT EXISTS site_announcements (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            content TEXT NOT NULL,
+            category ENUM('update', 'maintenance', 'notice') NOT NULL DEFAULT 'notice',
+            is_pinned BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_site_announcements_order (is_pinned, created_at)
+        )
+    `);
+
     try {
         await pool.execute("ALTER TABLE notifications MODIFY COLUMN ref_id VARCHAR(64) NULL");
     } catch (e) { /* 表尚未建立或欄位已是字串就忽略 */ }
@@ -435,6 +449,9 @@ const initDB = async () => {
     } catch (e) { /* 欄位已存在就忽略 */ }
     try{
         await pool.execute("ALTER TABLE enrollments ADD COLUMN role VARCHAR(50) DEFAULT 'student'");
+    } catch (e) { /* 欄位已存在就忽略 */ }
+    try {
+        await pool.execute("ALTER TABLE site_announcements ADD COLUMN is_hidden BOOLEAN NOT NULL DEFAULT FALSE AFTER is_pinned");
     } catch (e) { /* 欄位已存在就忽略 */ }
 
     // 子題標題上限 255 → 512 字（老師常把整段題目貼進標題）；MODIFY 可重複執行
