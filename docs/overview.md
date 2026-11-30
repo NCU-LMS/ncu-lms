@@ -499,7 +499,7 @@ flowchart LR
 | Service | 商業邏輯、transaction、組 AI 提示詞 | `req` / `res` |
 | Model | SQL | 商業邏輯 |
 
-例外（Controller / Service 直接 `import { pool }` 寫 SQL，略過 Model）：`controllers/homeworkAiController.js`、`controllers/courseAiController.js`、`services/courseAiService.js`。另外 `services/discussionService.js` 直接用 `fetch` 呼叫 OpenAI，沒有經過 `utils/openaiHelper.js`。
+例外（Controller / Service 直接 `import { pool }` 寫 SQL，略過 Model）：`controllers/homeworkAiController.js`。另外 `services/discussionService.js` 直接用 `fetch` 呼叫 OpenAI，沒有經過 `utils/openaiHelper.js`。
 
 ```text
 backend/
@@ -507,6 +507,9 @@ backend/
 ├── scripts/initDB.js      # 建表 / 補欄位（可重複執行）
 └── src/
     ├── config/db.js       # MySQL 連線池
+    ├── mcp/
+    │   ├── courseDataMcpServer.js # 課程資料內嵌式 MCP Server（依教師開關動態註冊只讀工具）
+    │   └── mcpAgentClient.js      # 共用內嵌式 MCP Client（InMemoryTransport）與 OpenAI Tool Calling 迴圈
     ├── middlewares/
     │   ├── authMiddleware.js   # 驗證 Bearer JWT → req.user = { username, role }
     │   ├── requireRole.js      # 角色白名單，否則 403
@@ -516,8 +519,8 @@ backend/
     ├── routes/ / controllers/ / services/
     ├── models/            # 唯一可以直接寫 SQL 的地方；homeworkAiModel.js 未被任何檔案引用（死碼）
     └── utils/
-        ├── openaiHelper.js     # 呼叫 OpenAI（支援 jsonMode）
-        ├── pdfHelper.js        # 擷取 PDF 文字（預設前 20 頁、最多 50,000 字）
+        ├── openaiHelper.js     # 呼叫 OpenAI（支援 jsonMode 與 Tool Calling）
+        ├── pdfHelper.js        # 擷取 PDF 文字（支援整份前 20 頁與分頁擷取）
         ├── jwt.js / mailer.js / aiJsonParse.js / dbHistoryLogger.js / ensureSchema.js
 ```
 
@@ -553,7 +556,7 @@ app.use(errorHandler);
 | --- | --- | --- | --- | --- |
 | 作業 AI 預評分 | `homeworkAiService.runAiGradeQuestion` | 固定說明 + 課程 `grading_prompt`（⚠️ 實際讀不到，見 [homework-ai 已知問題](modules/homework-ai.md)） | 題目、子題 `ai_prompt`（評分準則）、老師附件 PDF（最多 5 個、各前 10 頁）、學生作答（檔案題若為 PDF 會擷取內容） | JSON `{ suggested_score, reason }`，JSON 解析失敗最多重試 3 次 |
 | 作業 AI 解惑 | `homeworkAiService.chatWithTutor` | 「禁止透露評分標準、蘇格拉底式提問」+ 題目說明 + 子題 `discussion_prompt` + 課程 `discussion_prompt` + 附件 PDF | 前端送來的對話（取最後 16 則） | 純文字 |
-| 課程 AI 助教 | `courseAiService.askAssistant` | 課程 `chat_prompt` | 依開關附加：近 5 筆公告、近 5 份作業與子題、學生已交/未交作業、個人成績與全班統計；加上最早 10 筆聊天紀錄 | 純文字，寫入 `ai_chat_messages` |
+| 課程 AI 助教 | `courseAiService.askAssistant` | 課程 `chat_prompt` + MCP 工具使用規則 | 改由內嵌式 MCP（`courseDataMcpServer` + `mcpAgentClient`）讓 AI 按需呼叫課程資料工具（課程總覽、教材與 PDF 分頁讀取、討論區、測驗，以及受教師開關控制的公告、作業、學生狀態與小組、成績統計）；加上最新 10 筆聊天紀錄 | 純文字（附 `usedTools`），寫入 `ai_chat_messages` |
 | 未繳作業提醒 | `courseAiService.remindHomework` | 固定「親切助教」提示 | 未過期且未繳交的作業清單 | 純文字；無未繳作業時不呼叫 AI |
 | 討論區自動回覆 | `discussionService.addThreadAndTriggerAI` | 討論主題的 `ai_prompt`（為空則不回覆） | 主題標題/內容、附件 PDF、沿 `parent_thread_id` 往上追溯的對話串 | 純文字，`student_id = 'AI'` 寫入 `threads` |
 | AI 測驗出題 | `AiQuizService.generateQuestionsFromPdf` | 「嚴格輸出 JSON 的教育 API」 | PDF 前 20 頁文字 | JSON `{ questions: [...] }` |
