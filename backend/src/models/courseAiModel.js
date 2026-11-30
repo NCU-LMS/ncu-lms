@@ -65,16 +65,18 @@ export const CourseAiModel = {
   },
 
   async getChatHistory(courseId, studentId, limit = 10) {
-    const limitNum = Number(limit);
+    const parsed = Math.trunc(Number(limit));
+    const limitNum = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 100) : 10;
 
+    // 取出最新 N 筆紀錄，再還原為時間遞增順序供前端與模型閱讀
     const [rows] = await pool.execute(
-      `SELECT role, message, created_at 
-      FROM ai_chat_messages 
-      WHERE course_id = ? AND student_id = ? 
-      ORDER BY created_at ASC 
-      LIMIT ${limitNum}`,
+      `SELECT role, message, created_at
+       FROM ai_chat_messages
+       WHERE course_id = ? AND student_id = ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT ${limitNum}`,
       [courseId, studentId]
     );
-    return rows;
+    return rows.reverse();
   },
 };
