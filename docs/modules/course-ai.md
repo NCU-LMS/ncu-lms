@@ -44,8 +44,8 @@ AI 助教聊天採用**內嵌式課程資料 MCP（Model Context Protocol）架�
 
 | 檔案 | 職責 | 備註 |
 | --- | --- | --- |
-| `courseDataMcpServer.js` | 以 `@modelcontextprotocol/sdk` 建立單一請求上下文綁定的只讀課程資料 MCP Server | 課程與學生識別由伺服端閉包綁定，禁止模型傳入跨課程／跨學生參數；學生個資與討論區發言者皆去識別化 |
-| `mcpAgentClient.js` | 共用內嵌式 MCP Client（`InMemoryTransport`）與 OpenAI Tool Calling 多輪呼叫迴圈 | 可供專案內其他 AI 模組復用 |
+| `courseDataMcpServer.js` | 以 `@modelcontextprotocol/server`（v2）建立單一請求上下文綁定的只讀課程資料 MCP Server | 課程與學生識別由伺服端閉包綁定，禁止模型傳入跨課程／跨學生參數；學生個資與討論區發言者皆去識別化 |
+| `mcpAgentClient.js` | 以 `@modelcontextprotocol/client`（v2）實作共用內嵌式 MCP Client（`InMemoryTransport`）與 OpenAI Tool Calling 多輪呼叫迴圈 | 可供專案內其他 AI 模組復用 |
 
 **MCP 工具清單與權限對應**：
 

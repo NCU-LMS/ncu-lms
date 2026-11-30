@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { CourseMcpModel } from "../models/courseMcpModel.js";
 import { PdfHelper } from "../utils/pdfHelper.js";
@@ -236,10 +236,10 @@ export function createCourseDataMcpServer(context) {
       title: "列出課程教材",
       description:
         "列出本課程已上傳的教材檔案清單，可依檔名關鍵字篩選。若需要查看教材詳細內容，請先呼叫此工具取得 materialId，再呼叫 read_course_material。",
-      inputSchema: {
+      inputSchema: z.object({
         keyword: z.string().max(100).optional().describe("可選：篩選教材檔名的關鍵字"),
         limit: z.number().int().min(1).max(50).optional().describe("回傳筆數上限，預設 20"),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     async ({ keyword, limit }) => {
@@ -263,7 +263,7 @@ export function createCourseDataMcpServer(context) {
       title: "讀取課程教材內容",
       description:
         "讀取本課程指定教材（materialId）的文字內容。支援 PDF（可用 startPage 與 pageCount 分頁閱讀）與純文字檔（txt/md/csv）。",
-      inputSchema: {
+      inputSchema: z.object({
         materialId: z.number().int().positive().describe("教材 ID（由 list_course_materials 取得）"),
         startPage: z
           .number()
@@ -284,7 +284,7 @@ export function createCourseDataMcpServer(context) {
           .min(0)
           .optional()
           .describe("僅適用純文字檔：起始字元位移，預設 0"),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     async ({ materialId, startPage = 1, pageCount = 6, charOffset = 0 }) => {
@@ -349,10 +349,10 @@ export function createCourseDataMcpServer(context) {
     {
       title: "列出課程討論區主題",
       description: "列出本課程的討論區主題清單，可依關鍵字搜尋標題或內容。",
-      inputSchema: {
+      inputSchema: z.object({
         keyword: z.string().max(100).optional().describe("可選：搜尋討論標題或內文的關鍵字"),
         limit: z.number().int().min(1).max(40).optional().describe("回傳筆數上限，預設 15"),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     async ({ keyword, limit }) => {
@@ -377,14 +377,14 @@ export function createCourseDataMcpServer(context) {
       title: "取得討論主題詳情與留言",
       description:
         "讀取指定討論主題（roomId）的完整說明與匿名化後的近期留言串，並可選擇擷取主題 PDF 附件文字。",
-      inputSchema: {
+      inputSchema: z.object({
         roomId: z.number().int().positive().describe("討論主題 ID（由 list_discussions 取得）"),
         threadLimit: z.number().int().min(1).max(60).optional().describe("最多讀取幾則最新留言，預設 30"),
         includeAttachmentText: z
           .boolean()
           .optional()
           .describe("是否擷取主題附件 PDF 文字（預設 false）"),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     async ({ roomId, threadLimit = 30, includeAttachmentText = false }) => {
@@ -426,9 +426,9 @@ export function createCourseDataMcpServer(context) {
     {
       title: "列出課程測驗",
       description: "列出本課程的 AI 測驗清單（標題、截止時間、題數）。",
-      inputSchema: {
+      inputSchema: z.object({
         limit: z.number().int().min(1).max(40).optional().describe("回傳筆數上限，預設 15"),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     async ({ limit }) => {
@@ -451,9 +451,9 @@ export function createCourseDataMcpServer(context) {
     {
       title: "取得測驗題目詳情",
       description: "讀取指定測驗（quizId）的題目內容；若教師有開放學生資訊，會附帶目前學生本人的作答狀態與 AI 回饋。",
-      inputSchema: {
+      inputSchema: z.object({
         quizId: z.string().min(1).max(64).describe("測驗 ID（由 list_quizzes 取得）"),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     async ({ quizId }) => {
@@ -509,11 +509,11 @@ export function createCourseDataMcpServer(context) {
         title: "列出課程公告",
         description:
           "查詢本課程的公告列表（置頂優先、依最新時間排序），支援關鍵字搜尋或只看未讀公告。",
-        inputSchema: {
+        inputSchema: z.object({
           keyword: z.string().max(100).optional().describe("可選：搜尋公告標題或內容的關鍵字"),
           onlyUnread: z.boolean().optional().describe("可選：是否只列出目前學生尚未閱讀的公告"),
           limit: z.number().int().min(1).max(30).optional().describe("回傳筆數上限，預設 10"),
-        },
+        }),
         annotations: { readOnlyHint: true },
       },
       async ({ keyword, onlyUnread, limit }) => {
@@ -545,13 +545,13 @@ export function createCourseDataMcpServer(context) {
       {
         title: "取得公告詳情",
         description: "讀取指定公告（announcementId）完整內文與附件，並可選擇擷取公告 PDF 附件文字。",
-        inputSchema: {
+        inputSchema: z.object({
           announcementId: z.number().int().positive().describe("公告 ID（由 list_announcements 取得）"),
           includeAttachmentText: z
             .boolean()
             .optional()
             .describe("是否擷取公告附件（PDF/文字）內容，預設 false"),
-        },
+        }),
         annotations: { readOnlyHint: true },
       },
       async ({ announcementId, includeAttachmentText = false }) => {
@@ -584,11 +584,11 @@ export function createCourseDataMcpServer(context) {
       {
         title: "列出課程作業",
         description: "查詢本課程的作業清單（標題、截止時間、是否為小組作業、是否允許補交），可篩選未截止或關鍵字。",
-        inputSchema: {
+        inputSchema: z.object({
           keyword: z.string().max(100).optional().describe("可選：搜尋作業標題或說明的關鍵字"),
           onlyUpcoming: z.boolean().optional().describe("可選：是否只列出尚未截止或無截止日的作業"),
           limit: z.number().int().min(1).max(50).optional().describe("回傳筆數上限，預設 20"),
-        },
+        }),
         annotations: { readOnlyHint: true },
       },
       async ({ keyword, onlyUpcoming, limit }) => {
@@ -614,13 +614,13 @@ export function createCourseDataMcpServer(context) {
         title: "取得作業詳細說明與子題",
         description:
           "讀取指定作業（homeworkId）的完整說明、所有子題內容與作答格式，並可選擇擷取作業 PDF 附件內容。",
-        inputSchema: {
+        inputSchema: z.object({
           homeworkId: z.number().int().positive().describe("作業 ID（由 list_homeworks 取得）"),
           includeAttachmentText: z
             .boolean()
             .optional()
             .describe("是否擷取作業 PDF/文字附件內容，預設 false"),
-        },
+        }),
         annotations: { readOnlyHint: true },
       },
       async ({ homeworkId, includeAttachmentText = false }) => {
@@ -661,9 +661,9 @@ export function createCourseDataMcpServer(context) {
         title: "查詢我的作業繳交狀態",
         description:
           "查詢目前提問學生在本課程所有作業的繳交狀況（已繳交／未繳交、繳交時間、是否遲交、是否已批改，包含個人與小組作業）。",
-        inputSchema: {
+        inputSchema: z.object({
           onlyUnsubmitted: z.boolean().optional().describe("可選：是否只列出尚未繳交的作業"),
-        },
+        }),
         annotations: { readOnlyHint: true },
       },
       async ({ onlyUnsubmitted = false }) => {
@@ -731,14 +731,14 @@ export function createCourseDataMcpServer(context) {
         title: "查詢我的作業成績與班級統計",
         description:
           "查詢目前提問學生在本課程的作業成績、教師評語，以及該作業的全班統計數據（平均、最高分、最低分、繳交人數、已批改人數）。",
-        inputSchema: {
+        inputSchema: z.object({
           homeworkId: z
             .number()
             .int()
             .positive()
             .optional()
             .describe("可選：指定單一作業 ID；未指定時回傳所有作業成績與統計"),
-        },
+        }),
         annotations: { readOnlyHint: true },
       },
       async ({ homeworkId }) => {
