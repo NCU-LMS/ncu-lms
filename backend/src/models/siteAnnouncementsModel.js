@@ -1,7 +1,7 @@
 import { pool } from "../config/db.js";
 
 //暫時一頁上限為20則公告，最多有1000個分頁
-const MAX_ANNOUNCEMENTS = 5;
+const MAX_ANNOUNCEMENTS = 20;
 const MAX_PAGE = 1000;
 
 const normalizePage = (rawPage) => {
