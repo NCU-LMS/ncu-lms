@@ -26,12 +26,17 @@ const app = express();
 
 // 在反向代理（IIS、nginx）後面時要設定，req.ip 才會是使用者的 IP 而不是代理的。
 // 不接受 true：那會相信任何人自帶的 X-Forwarded-For，攻擊者就能偽造 IP 繞過監控門檻。
-if (process.env.TRUST_PROXY) {
-  const value = process.env.TRUST_PROXY.trim();
-  if (value === "true") {
-    console.warn("[trust proxy] TRUST_PROXY=true 會讓 IP 可被偽造，已忽略；請改填代理層數（例如 1）或代理的 IP");
+// 設錯（false、拼錯的 IP）只印警告並忽略，不能讓整個網站因此開不起來。
+const trustProxy = process.env.TRUST_PROXY?.trim();
+if (trustProxy) {
+  if (/^(true|false)$/i.test(trustProxy)) {
+    console.warn(`[trust proxy] 不接受 TRUST_PROXY=${trustProxy}，已忽略；請填代理層數（例如 1）或代理的 IP`);
   } else {
-    app.set("trust proxy", /^\d+$/.test(value) ? Number(value) : value);
+    try {
+      app.set("trust proxy", /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+    } catch (e) {
+      console.warn(`[trust proxy] TRUST_PROXY=${trustProxy} 格式錯誤，已忽略：`, e?.message || e);
+    }
   }
 }
 

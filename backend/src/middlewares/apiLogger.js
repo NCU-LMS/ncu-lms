@@ -21,8 +21,8 @@ const MAX_PATH_LENGTH = 512;
  */
 const MONITOR_PREFIX = "/api/admin/monitor";
 
-function isOwnMonitorRequest(path, req, status) {
-  return path.startsWith(MONITOR_PREFIX) && req.user?.role === "admin" && status < 400;
+function isOwnMonitorRequest(lowerPath, req, status) {
+  return lowerPath.startsWith(MONITOR_PREFIX) && req.user?.role === "admin" && status < 400;
 }
 
 /**
@@ -38,8 +38,10 @@ const TARGET_USER_ROUTES = {
   "POST /api/auth/accounts/unlock-password-reset": (body) => body?.username,
 };
 
-function targetUserOf(req, path) {
-  const pick = TARGET_USER_ROUTES[`${req.method} ${path}`];
+/** route 是 routePattern() 還原的樣板（已轉小寫、去掉結尾斜線），/API/Auth/login/ 也對得到 */
+function targetUserOf(req, route) {
+  if (!route) return null;
+  const pick = TARGET_USER_ROUTES[`${req.method} ${route}`];
   if (!pick) return null;
   const value = pick(req.body);
   return typeof value === "string" && value.trim() ? value.trim().slice(0, 128) : null;
@@ -68,7 +70,7 @@ function addToStats({ bucket, method, route, username, role, ip, status, ms }) {
   row.totalMs += ms;
 }
 
-export async function flushApiStats() {
+async function writeBufferedStats() {
   if (buffer.size === 0) return;
   const rows = [...buffer.values()];
   buffer = new Map();
@@ -78,6 +80,17 @@ export async function flushApiStats() {
     // 統計寫不進去就放掉，明細仍在 log 檔裡
     console.warn(`[api-log] 統計寫入失敗，略過 ${rows.length} 筆：`, e?.message || e);
   }
+}
+
+/**
+ * 寫入排隊依序執行：關機時要等「定時那次還沒寫完的」寫完，再寫最後一批，不然 process.exit 會把它砍掉。
+ * writeBufferedStats 自己 catch 錯誤，所以這條鏈不會斷。
+ */
+let flushQueue = Promise.resolve();
+
+export function flushApiStats() {
+  flushQueue = flushQueue.then(writeBufferedStats);
+  return flushQueue;
 }
 
 let flushTimer = null;
@@ -98,8 +111,10 @@ export async function shutdownApiLogger() {
 
 export function apiLogger(req, res, next) {
   const fullPath = String(req.originalUrl || "").split("?")[0];
+  // Express 比對路由不分大小寫（/API/auth/login 一樣會登入），這裡也要不分，否則改大寫就能繞過監控
+  const lowerPath = fullPath.toLowerCase();
   // OPTIONS 是瀏覽器跨網域的 CORS 預檢，不是真正的 API 呼叫
-  if (!fullPath.startsWith("/api/") || req.method === "OPTIONS") return next();
+  if (!lowerPath.startsWith("/api/") || req.method === "OPTIONS") return next();
   const path = fullPath.length > MAX_PATH_LENGTH ? `${fullPath.slice(0, MAX_PATH_LENGTH)}…（已截斷）` : fullPath;
 
   const startedAt = new Date();
@@ -118,7 +133,7 @@ export function apiLogger(req, res, next) {
     const ms = Math.round(Number(process.hrtime.bigint() - start) / 1e6);
     // 連線在回應完成前就斷了（使用者關頁面、逾時），比照 nginx 記成 499
     const status = res.writableFinished ? res.statusCode : 499;
-    const auditOnly = isOwnMonitorRequest(fullPath, req, status);
+    const auditOnly = isOwnMonitorRequest(lowerPath, req, status);
     const route = routePattern(req);
     const username = req.user?.username || "";
     const role = req.user?.role || "";
@@ -136,7 +151,7 @@ export function apiLogger(req, res, next) {
       role: role || null,
       ip,
     };
-    const targetUser = targetUserOf(req, fullPath);
+    const targetUser = targetUserOf(req, route);
     if (targetUser) entry.targetUser = targetUser;
     if (auditOnly) entry.audit = true;
     if (status >= 400) {

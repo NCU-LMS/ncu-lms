@@ -4,6 +4,8 @@ import { WATCHED_APIS, GLOBAL_LIMITS, AI_MODEL_PRICES } from "../config/monitorR
 
 const MAX_RANGE_DAYS = 92;
 const MAX_POINTS = 1500;
+/** 異常列表每個對象最多列幾個 IP（其餘只顯示總數） */
+const MAX_IPS_SHOWN = 20;
 const INTERVALS = [1, 5, 15, 60, 1440];
 const TIME_RE = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -257,9 +259,7 @@ export const AdminMonitorService = {
     }
 
     const actors = [...hits.keys()];
-    const { summary = [], routes = [] } = actors.length
-      ? await AdminMonitorModel.getActorSummaries(fromStr, toStr, actors)
-      : {};
+    const { summary, routes, ips } = await AdminMonitorModel.getActorSummaries(fromStr, toStr, actors);
 
     const topRoutes = new Map();
     for (const r of routes) {
@@ -268,13 +268,23 @@ export const AdminMonitorService = {
       topRoutes.set(r.actor, list);
     }
 
+    // 每個對象最近用過的 IP（最多 MAX_IPS_SHOWN 個）與總數；ips 已依最後使用時間排好
+    const ipsByActor = new Map();
+    for (const r of ips) {
+      const acc = ipsByActor.get(r.actor) || { list: [], count: 0 };
+      if (acc.list.length < MAX_IPS_SHOWN) acc.list.push(r.ip);
+      acc.count += 1;
+      ipsByActor.set(r.actor, acc);
+    }
+
     const items = summary.map((s) => {
       const isIp = s.actor.startsWith("ip:");
       return {
         actor: s.actor,
         username: isIp ? null : s.actor,
         role: s.role || null,
-        ips: [...new Set(String(s.ips || "").split(",").filter(Boolean))],
+        ips: ipsByActor.get(s.actor)?.list || [],
+        ipCount: ipsByActor.get(s.actor)?.count || 0,
         calls: num(s.calls),
         errors: num(s.errors),
         peakPerMinute: num(s.peakPerMinute),

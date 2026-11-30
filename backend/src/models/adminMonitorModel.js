@@ -51,14 +51,14 @@ export const AdminMonitorModel = {
       await pool.query(
         `INSERT INTO api_call_stats
            (bucket, method, route, username, role, ip, call_count, error_count, auth_fail_count, server_error_count, total_ms)
-         VALUES ? AS new
+         VALUES ?
          ON DUPLICATE KEY UPDATE
-           role = new.role,
-           call_count = api_call_stats.call_count + new.call_count,
-           error_count = api_call_stats.error_count + new.error_count,
-           auth_fail_count = api_call_stats.auth_fail_count + new.auth_fail_count,
-           server_error_count = api_call_stats.server_error_count + new.server_error_count,
-           total_ms = api_call_stats.total_ms + new.total_ms`,
+           role = VALUES(role),
+           call_count = call_count + VALUES(call_count),
+           error_count = error_count + VALUES(error_count),
+           auth_fail_count = auth_fail_count + VALUES(auth_fail_count),
+           server_error_count = server_error_count + VALUES(server_error_count),
+           total_ms = total_ms + VALUES(total_ms)`,
         [values],
       );
     }
@@ -206,7 +206,7 @@ export const AdminMonitorModel = {
 
   /** 指定對象在期間內的總量、每分鐘峰值與最常呼叫的 API */
   async getActorSummaries(from, to, actors) {
-    if (!actors.length) return { summary: [], routes: [] };
+    if (!actors.length) return { summary: [], routes: [], ips: [] };
     const filter = actorFilter(actors);
     const [summary] = await pool.query(
       `SELECT actor,
@@ -214,16 +214,14 @@ export const AdminMonitorModel = {
               SUM(calls) AS calls,
               SUM(errors) AS errors,
               MAX(calls) AS peakPerMinute,
-              MAX(t) AS lastSeen,
-              GROUP_CONCAT(DISTINCT ips SEPARATOR ',') AS ips
+              MAX(t) AS lastSeen
          FROM (
            SELECT ${ACTOR} AS actor,
                   bucket,
                   DATE_FORMAT(bucket, '%Y-%m-%d %H:%i') AS t,
                   MAX(role) AS role,
                   SUM(call_count) AS calls,
-                  SUM(error_count) AS errors,
-                  GROUP_CONCAT(DISTINCT ip) AS ips
+                  SUM(error_count) AS errors
              FROM api_call_stats
             WHERE bucket >= ? AND bucket < ? AND ${filter.sql}
             GROUP BY actor, bucket
@@ -239,7 +237,16 @@ export const AdminMonitorModel = {
         ORDER BY calls DESC`,
       [from, to, ...filter.params],
     );
-    return { summary, routes };
+    // 每個對象用過的 IP，最近用的在前。不用 GROUP_CONCAT：預設超過 1024 字元會被截斷，IP 會被切一半
+    const [ips] = await pool.query(
+      `SELECT ${ACTOR} AS actor, ip, MAX(bucket) AS lastUsed
+         FROM api_call_stats
+        WHERE bucket >= ? AND bucket < ? AND ${filter.sql}
+        GROUP BY actor, ip
+        ORDER BY lastUsed DESC`,
+      [from, to, ...filter.params],
+    );
+    return { summary, routes, ips };
   },
 
   // ---------- AI token 用量 ----------

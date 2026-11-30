@@ -114,7 +114,10 @@
               <tr class="border-t align-top hover:bg-gray-50">
                 <td class="px-3 py-2.5">
                   <div class="font-medium">{{ actorLabel(item.actor) }}</div>
-                  <div v-if="item.username" class="text-xs text-gray-500">{{ item.ips.join('、') }}</div>
+                  <div v-if="item.username" class="text-xs text-gray-500 whitespace-normal max-w-[320px]">
+                    {{ item.ips.join('、') }}
+                    <span v-if="item.ipCount > item.ips.length">…等共 {{ fmt(item.ipCount) }} 個 IP</span>
+                  </div>
                   <div v-else class="text-xs text-gray-500">未登入</div>
                 </td>
                 <td class="px-3 py-2.5 whitespace-nowrap">{{ roleLabel(item.role) }}</td>

@@ -20,6 +20,7 @@ const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
  *
  * req.route.path 只有子路由那一段，前面掛載點的部分（req.baseUrl）是實際值，而且出錯交給 errorHandler 時會被清空，
  * 所以改用 originalUrl 扣掉子路由的段數來取得掛載點，再把裡面的課程代碼與數字 id 換成參數名稱。
+ * Express 比對路由不分大小寫，掛載點那段一律轉小寫，/API/Auth/login 才會跟 /api/auth/login 算成同一支。
  * 沒有對到任何路由（404、在 authMiddleware 就被擋下）時回傳 null。
  */
 export function routePattern(req) {
@@ -31,7 +32,7 @@ export function routePattern(req) {
   const baseSegs = urlSegs.slice(0, Math.max(0, urlSegs.length - routeSegs.length)).map((seg, i, all) => {
     // 課程底下的子路由都掛在 /api/courses/:courseCode（或 :courseId）上
     if (i === 2 && all[0] === "api" && all[1] === "courses") return ":course";
-    return ID_SEGMENT.test(seg) ? ":id" : seg;
+    return ID_SEGMENT.test(seg) ? ":id" : seg.toLowerCase();
   });
   return "/" + [...baseSegs, ...routeSegs].join("/");
 }

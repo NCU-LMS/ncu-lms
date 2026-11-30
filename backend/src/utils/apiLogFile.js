@@ -109,14 +109,18 @@ function writeLine(line, date) {
   current.bytes += bytes;
 }
 
-/** entry.ts 必須是本地時間字串 "YYYY-MM-DD HH:mm:ss"，前 10 碼決定寫進哪一天的檔案 */
+/**
+ * 依「寫入當下」的日期決定檔案，而不是 entry.ts（請求開始時間）：
+ * 午夜前開始、午夜後才結束的長請求若照 ts 寫回前一天，會讓檔案在兩天之間來回開關。
+ * 所以這種請求會出現在隔天的檔案開頭，ts 仍是原本的開始時間。
+ */
 export function appendApiLog(entry) {
   if (Date.now() < retryAt || (current.stream && current.stream.writableLength > MAX_PENDING_BYTES)) {
     drop();
     return;
   }
   try {
-    const date = entry.ts.slice(0, 10);
+    const date = formatLocal(new Date()).slice(0, 10);
     if (droppedPending > 0) {
       writeLine(JSON.stringify({ ts: entry.ts, type: "dropped", count: droppedPending }) + "\n", date);
       console.warn(`[api-log] 寫入已恢復，期間丟棄了 ${droppedPending} 筆紀錄`);
