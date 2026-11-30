@@ -1,12 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import express from "express";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createCourseDataMcpServer } from "../src/mcp/courseDataMcpServer.js";
 import { McpAgentClient } from "../src/mcp/mcpAgentClient.js";
+import courseAiRoutes from "../src/routes/courseAiRoutes.js";
+import { CourseMcpModel } from "../src/models/courseMcpModel.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -519,4 +523,124 @@ test("McpAgentClient 在工具參數 JSON 無效或達輪次上限時能安全�
 
   assert.equal(result.usedTools[0].isError, true);
   assert.equal(result.reply, "已統整目前可用資訊回覆。");
+});
+
+async function invokeCourseAiAsk({ user, routeCourseCode, body }) {
+  const app = express();
+  app.use((req, _res, next) => {
+    req.user = { ...user };
+    req.body = body;
+    next();
+  });
+  app.use("/api/courses/:courseCode", courseAiRoutes);
+
+  const req = new http.IncomingMessage(null);
+  req.method = "POST";
+  req.url = `/api/courses/${encodeURIComponent(routeCourseCode)}/ai-assistant/ask`;
+  req.headers = { "content-type": "application/json" };
+
+  const res = new http.ServerResponse(req);
+  const chunks = [];
+
+  return await new Promise((resolve, reject) => {
+    res.write = (chunk) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+      return true;
+    };
+    res.end = (chunk) => {
+      if (chunk) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+      }
+      const rawText = Buffer.concat(chunks).toString("utf8");
+      try {
+        resolve({
+          status: res.statusCode,
+          data: rawText ? JSON.parse(rawText) : {},
+        });
+      } catch (err) {
+        reject(err);
+      }
+      return res;
+    };
+
+    app(req, res, reject);
+  });
+}
+
+test("POST /ai-assistant/ask 驗證未修課／已退選學生回傳 403", async (t) => {
+  // Given 課程與學生存在，但學生尚未選修該課程（或已退選，getActiveEnrollmentRole 回傳 null）
+  t.mock.method(CourseMcpModel, "findCourseAndStudent", async (courseCode, studentCode) => ({
+    course: { id: 99, course_code: courseCode, course_name: "未修課程" },
+    student: { id: 42, name: "測試學生", student_id: studentCode },
+  }));
+  t.mock.method(CourseMcpModel, "getActiveEnrollmentRole", async () => null);
+
+  // When 該學生呼叫未修課程的 AI 助教問答端點
+  const res = await invokeCourseAiAsk({
+    user: { username: "student02", role: "student" },
+    routeCourseCode: "OTHER202",
+    body: {
+      courseCode: "OTHER202",
+      studentCode: "student02",
+      userMessage: "這門課有什麼公告？",
+    },
+  });
+
+  // Then 回傳 403 與未修課錯誤訊息
+  assert.equal(res.status, 403);
+  assert.equal(res.data.message, "您尚未修習此課程，無法使用課程 AI 助教");
+});
+
+test("POST /ai-assistant/ask 驗證冒用他人學號回傳 403", async () => {
+  // Given 已登入學生 student02
+  // When 請求 body 夾帶其他人的 studentCode
+  const res = await invokeCourseAiAsk({
+    user: { username: "student02", role: "student" },
+    routeCourseCode: "CS101",
+    body: {
+      courseCode: "CS101",
+      studentCode: "student99",
+      userMessage: "幫我查成績",
+    },
+  });
+
+  // Then 回傳 403 權限不足
+  assert.equal(res.status, 403);
+  assert.equal(res.data.message, "權限不足");
+});
+
+test("POST /ai-assistant/ask 驗證路由與 body 課程代碼不一致回傳 403", async () => {
+  // Given 已登入學生 student02
+  // When 路由 courseCode 與 body courseCode 不一致
+  const res = await invokeCourseAiAsk({
+    user: { username: "student02", role: "student" },
+    routeCourseCode: "CS101",
+    body: {
+      courseCode: "CS202",
+      studentCode: "student02",
+      userMessage: "這門課有什麼作業？",
+    },
+  });
+
+  // Then 回傳 403 課程代碼不符
+  assert.equal(res.status, 403);
+  assert.equal(res.data.message, "課程代碼不符，拒絕存取");
+});
+
+test("POST /ai-assistant/ask 驗證空白問題回傳 400", async () => {
+  // Given 已登入學生 student02
+  // When 傳入僅含空白字元的 userMessage
+  const res = await invokeCourseAiAsk({
+    user: { username: "student02", role: "student" },
+    routeCourseCode: "CS101",
+    body: {
+      courseCode: "CS101",
+      studentCode: "student02",
+      userMessage: "   ",
+    },
+  });
+
+  // Then 回傳 400 請輸入問題內容
+  assert.equal(res.status, 400);
+  assert.equal(res.data.message, "請輸入問題內容");
 });
