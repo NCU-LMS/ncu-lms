@@ -44,6 +44,25 @@
         </div>
       </li>
     </ul>
+    <nav v-if="totalPages > 1" class="flex items-center justify-center gap-4 mt-4 text-sm" aria-label="公告分頁">
+      <button
+        type="button"
+        :disabled="loading || page <= 1"
+        @click="goToPage(page - 1)"
+        class="px-3 py-1 border rounded hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+      >
+        上一頁
+      </button>
+      <span>第 {{ page }} / {{ totalPages }} 頁</span>
+      <button
+        type="button"
+        :disabled="loading || page >= totalPages"
+        @click="goToPage(page + 1)"
+        class="px-3 py-1 border rounded hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+      >
+        下一頁
+      </button>
+    </nav>
 
     <!-- 公告詳情 -->
     <div
@@ -134,7 +153,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import api from '@/api/client.js'
 
 defineProps({
@@ -151,6 +170,8 @@ const announcements = ref([])
 const loading = ref(false)
 const loadError = ref('')
 const selected = ref(null)
+const page = ref(1)
+const totalPages = ref(1)
 
 // 置頂優先，其次依日期新到舊(已經挪到後台排序)
 // const sortedList = computed(() =>
@@ -175,14 +196,30 @@ const fetchAnnouncements = async () => {
   loading.value = true
   loadError.value = ''
   try {
-    const { data } = await api.get('/api/site_announcements')
+    const { data } = await api.get('/api/site_announcements', {
+      params: { page: page.value },
+    })
+    // 目前這頁已經沒資料（例如最後一頁的公告全被隱藏），退回最後一頁重新讀取
+    if (data.totalPages > 0 && page.value > data.totalPages) {
+      page.value = data.totalPages
+      return fetchAnnouncements()
+    }
+
     announcements.value = data.announcements || []
+
+    totalPages.value = Math.max(data.totalPages, 1)
   } catch (err) {
     console.error('取得公告失敗', err)
     loadError.value = '公告載入失敗，請稍後再試'
   } finally {
     loading.value = false
   }
+}
+
+const goToPage = (p) => {
+  if (loading.value || p < 1 || p > totalPages.value || p === page.value) return
+  page.value = p
+  fetchAnnouncements()
 }
 
 const openDetail = (item) => {
@@ -221,9 +258,10 @@ const save = async () => {
     formError.value = '請填寫標題和內容'
     return
   }
-
+  
   saving.value = true
   formError.value = ''
+  const isNew = !form.value.id
   try {
     const payload = {
       title: form.value.title,
@@ -237,6 +275,7 @@ const save = async () => {
       await api.post('/api/site_announcements/admin', payload)
     }
     closeForm()
+    if (isNew) page.value = 1  // 返回第一頁
     await fetchAnnouncements()
   } catch (err) {
     formError.value = err.response?.data?.message || '儲存失敗，請稍後再試'

@@ -3,10 +3,10 @@ import { siteAnnouncementsModel } from "../models/siteAnnouncementsModel.js";
 
 export const siteAnnouncementsService = {
   // 1. 取得所有公告列表
-  async getAnnouncements() {
+  async getAnnouncements(pages) {
     try {
 
-      const announcements = await siteAnnouncementsModel.getAnnouncements();
+      const announcements = await siteAnnouncementsModel.getAnnouncements(pages);
       return announcements;
     } catch (error) {
       throw error;

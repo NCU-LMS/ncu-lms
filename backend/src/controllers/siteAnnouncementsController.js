@@ -15,9 +15,9 @@ export const siteAnnouncementsController = {
   async getAnnouncements(req, res) {
     try {
       console.log("[Debug] 1. 進入 getAnnouncements Controller");
-      const announcements = await siteAnnouncementsService.getAnnouncements();
+      const announcements = await siteAnnouncementsService.getAnnouncements(req.query.page);
       console.log("[Debug] 2. 從 Service 拿到資料：", announcements);
-      res.json({ announcements });
+      res.json( announcements );
     } catch (error) {
       handleError(res, error, "系統發生異常，請稍後再試");
     }

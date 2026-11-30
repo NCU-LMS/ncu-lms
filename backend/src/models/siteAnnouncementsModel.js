@@ -1,26 +1,48 @@
 import { pool } from "../config/db.js";
 
-//暫時搜尋上限為20且只有一個分頁
-const MAX_ANNOUNCEMENTS = 20;
+//暫時一頁上限為20則公告，最多有1000個分頁
+const MAX_ANNOUNCEMENTS = 5;
+const MAX_PAGE = 1000;
+
+const normalizePage = (rawPage) => {
+  const page = Number.parseInt(rawPage, 10);
+  if (!Number.isInteger(page) || page < 1) return 1;
+  return Math.min(page, MAX_PAGE);
+};
 
 export const siteAnnouncementsModel = {
 
-  async getAnnouncements() {
+  async getAnnouncements(rawPage) {
+    const page = normalizePage(rawPage);
+    const offset = (page - 1) * MAX_ANNOUNCEMENTS;
+
+    const [[{ total }]] = await pool.execute(
+      `SELECT COUNT(*) AS total FROM site_announcements WHERE is_hidden = FALSE`
+    );
+
     const [rows] = await pool.execute(
       `SELECT a.id, a.title, a.content, a.category, a.is_pinned, a.created_at
        FROM site_announcements a
-       ORDER BY is_pinned DESC, created_at DESC, id DESC
-       LIMIT ?`,
-      [MAX_ANNOUNCEMENTS]
+       WHERE a.is_hidden = FALSE
+       ORDER BY a.is_pinned DESC, a.created_at DESC, a.id DESC
+       LIMIT ? OFFSET ?`,
+      [MAX_ANNOUNCEMENTS, offset]
     );
-    return rows;
+
+    return {
+      announcements: rows,
+      page,
+      pageSize: MAX_ANNOUNCEMENTS,
+      total: Number(total),
+      totalPages: Math.ceil(Number(total) / MAX_ANNOUNCEMENTS),
+    };
   },
 
   async getById(id){
     const [rows] = await pool.execute(
       `SELECT a.title, a.content, a.category, a.is_pinned, a.created_at
        FROM site_announcements a
-       WHERE id = ?`,
+       WHERE id = ? AND is_hidden = FALSE`, 
        [id]
     );
     return rows[0] ?? null;
@@ -47,7 +69,7 @@ export const siteAnnouncementsModel = {
 
   async delete(announcementId) {
     const [result] = await pool.execute(
-      `DELETE FROM site_announcements WHERE id = ?`,
+      `UPDATE site_announcements SET is_hidden = TRUE WHERE id = ? AND is_hidden = FALSE`,
       [announcementId],
     );
     return result.affectedRows;
