@@ -21,6 +21,12 @@
         </label>
         <p v-if="selectedFile" class="mt-2 text-xs text-green-700">已選擇：{{ selectedFile.name }}</p>
       </div>
+      <SensitiveFileToggle
+        v-model="containsSensitiveData"
+        :disabled="uploading"
+        name="material-upload-sensitive"
+        label="此上傳教材是否包含敏感資料？"
+      />
       <div class="flex justify-end mt-3">
         <button
           type="button"
@@ -30,6 +36,33 @@
         >
           {{ uploading ? '上傳中...' : '上傳教材' }}
         </button>
+      </div>
+    </div>
+
+    <div
+      v-if="pendingReplace"
+      class="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50"
+      @click="cancelReplace"
+    >
+      <div class="bg-white p-5 rounded shadow-lg w-[28rem] max-w-[92vw] text-sm" @click.stop>
+        <h3 class="font-bold text-gray-800 mb-2">更換教材確認</h3>
+        <p class="text-xs text-gray-600 mb-2 truncate">新檔案：{{ pendingReplace.file.name }}</p>
+        <SensitiveFileToggle
+          v-model="pendingReplace.containsSensitiveData"
+          name="material-replace-sensitive"
+          label="此更換教材是否包含敏感資料？"
+        />
+        <div class="flex justify-end gap-2 mt-4">
+          <button type="button" class="px-3 py-1.5 border rounded" @click="cancelReplace">取消</button>
+          <button
+            type="button"
+            class="px-4 py-1.5 bg-[#337ab7] text-white rounded font-bold disabled:opacity-50"
+            :disabled="replacingId === pendingReplace.materialId"
+            @click="confirmReplaceMaterial"
+          >
+            {{ replacingId === pendingReplace.materialId ? '更換中...' : '確認更換' }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -81,6 +114,7 @@ import { useRoute } from 'vue-router'
 import api from '@/api/client.js'
 import { getRoleFromToken } from '@/utils/auth.js'
 import { downloadFile } from '@/utils/files.js'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const route = useRoute()
 const courseId = route.params.id
@@ -103,6 +137,8 @@ const onDownload = async (m) => {
 
 const materials = ref([])
 const selectedFile = ref(null)
+const containsSensitiveData = ref(null)
+const pendingReplace = ref(null)
 const dragOver = ref(false)
 const uploading = ref(false)
 
@@ -120,23 +156,31 @@ const loadMaterials = async () => {
 const onPickFile = (e) => {
   const file = e.target.files?.[0] || null
   selectedFile.value = file
+  containsSensitiveData.value = null
 }
 
 const onDrop = (e) => {
   dragOver.value = false
   selectedFile.value = e.dataTransfer?.files?.[0] || null
+  containsSensitiveData.value = null
 }
 
 const uploadMaterial = async () => {
   if (!selectedFile.value) return
+  if (containsSensitiveData.value === null) {
+    alert('請先選擇此教材是否包含敏感資料（是或否）')
+    return
+  }
   uploading.value = true
   try {
     const fd = new FormData()
     fd.append('file', selectedFile.value)
+    fd.append('containsSensitiveData', String(Boolean(containsSensitiveData.value)))
     await api.post(`/api/courses/${courseId}/materials`, fd, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     selectedFile.value = null
+    containsSensitiveData.value = null
     await loadMaterials()
   } catch (e) {
     alert(e.response?.data?.message || '上傳失敗')
@@ -145,15 +189,35 @@ const uploadMaterial = async () => {
   }
 }
 
-const replaceMaterial = async (materialId, event) => {
+const replaceMaterial = (materialId, event) => {
   const file = event.target.files?.[0]
   event.target.value = ''
   if (!file) return
+  pendingReplace.value = {
+    materialId,
+    file,
+    containsSensitiveData: null,
+  }
+}
+
+const cancelReplace = () => {
+  pendingReplace.value = null
+}
+
+const confirmReplaceMaterial = async () => {
+  if (!pendingReplace.value) return
+  if (pendingReplace.value.containsSensitiveData === null) {
+    alert('請先選擇此更換教材是否包含敏感資料（是或否）')
+    return
+  }
+  const { materialId, file, containsSensitiveData: isSensitive } = pendingReplace.value
   replacingId.value = materialId
   try {
     const fd = new FormData()
     fd.append('file', file)
+    fd.append('containsSensitiveData', String(Boolean(isSensitive)))
     await api.put(`/api/courses/${courseId}/materials/${materialId}`, fd)
+    pendingReplace.value = null
     await loadMaterials()
   } catch (e) {
     alert(e.response?.data?.message || '更換失敗')

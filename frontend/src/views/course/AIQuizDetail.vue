@@ -91,6 +91,13 @@
             ></textarea>
           </div>
 
+          <SensitiveFileToggle
+            v-model="answerContainsSensitive"
+            :disabled="saving"
+            name="aiquiz-answer-sensitive"
+            label="你的作答內容是否包含敏感資料？"
+          />
+
           <div class="flex justify-end mt-6 pt-4 border-t">
             <button
               type="button"
@@ -212,6 +219,7 @@ import { useRoute, useRouter } from 'vue-router'
 import api from '@/api/client.js'
 import { getRoleFromToken, getUsernameFromToken } from '@/utils/auth.js'
 import DiscussionThread from './DiscussionThread.vue'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -226,6 +234,7 @@ const isTeacher = computed(() => ['teacher', 'ta'].includes(userRole.value))
 
 const quiz = ref(null)
 const studentAnswers = ref({})
+const answerContainsSensitive = ref(null)
 const saving = ref(false)
 const isSubmitted = ref(false)
 const newCommentText = ref({})
@@ -300,6 +309,10 @@ const submitAnswers = async () => {
     alert('請作答完所有題目後再提交喔！')
     return
   }
+  if (answerContainsSensitive.value === null) {
+    alert('請先選擇你的作答內容是否包含敏感資料（是或否）')
+    return
+  }
 
   saving.value = true
 
@@ -307,7 +320,8 @@ const submitAnswers = async () => {
     const payload = {
       studentId: studentId,
       studentName: studentName,
-      answers: studentAnswers.value
+      answers: studentAnswers.value,
+      containsSensitiveData: Boolean(answerContainsSensitive.value),
     }
 
     await api.post(`/api/courses/${courseId}/aiquizzes/${quizId}/answers`, payload)

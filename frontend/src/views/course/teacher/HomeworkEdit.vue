@@ -54,6 +54,14 @@
             </span>
           </label>
 
+          <label class="flex items-start gap-2 text-sm text-gray-700">
+            <input v-model="form.deidentifyClassmates" type="checkbox" class="mt-0.5" />
+            <span>
+              去識別化同課程同學姓名與學號（AI 上雲）
+              <span class="block text-xs text-gray-500">開啟後，學生繳交此作業或使用作業 AI 時，送往雲端 AI 前會一併匿名化本課程修課同學的姓名與學號（適用於含同儕互評或可能提及同學的作業）。</span>
+            </span>
+          </label>
+
           <div>
             <label class="block text-[15px] font-bold text-gray-700 mb-1.5">
               統一附件 <span class="text-gray-500 font-normal text-sm">（新檔會加在原附件後面，不會覆蓋）</span>
@@ -74,6 +82,12 @@
               <li v-for="(f, i) in homeworkFiles" :key="i">{{ f.name }}</li>
             </ul>
           </div>
+
+          <SensitiveFileToggle
+            v-model="form.containsSensitiveData"
+            name="hw-edit-sensitive"
+            label="此作業（含說明、題目與統一附件）是否包含敏感資料？"
+          />
         </div>
       </div>
 
@@ -187,6 +201,7 @@ import { ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import api from '@/api/client.js'
 import { QUESTION_TITLE_MAX, titleLength, firstOverlongQuestion } from '@/utils/questionTitle.js'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -204,6 +219,8 @@ const form = ref({
   description: '',
   isGroupHomework: false,
   allowLateSubmission: false,
+  deidentifyClassmates: false,
+  containsSensitiveData: null,
   questions: [
     { title: '', description: '', answerFormat: 'file', gradingPrompt: '', discussionPrompt: '' },
   ],
@@ -245,6 +262,9 @@ const loadHomework = async () => {
       description: data.description || '',
       isGroupHomework: Boolean(data.is_group_homework),
       allowLateSubmission: Boolean(data.allow_late_submission),
+      deidentifyClassmates: Boolean(data.deidentify_classmates),
+      containsSensitiveData:
+        data.contains_sensitive_data == null ? null : Boolean(data.contains_sensitive_data),
       questions: qs,
     }
     existingAttachments.value = Array.isArray(data.attachments) ? [...data.attachments] : []
@@ -263,6 +283,9 @@ const goBack = () => {
 const onHomeworkFilesChange = (event) => {
   const list = event.target.files ? Array.from(event.target.files) : []
   homeworkFiles.value = list
+  if (list.length) {
+    form.value.containsSensitiveData = null
+  }
 }
 
 const addQuestion = () => {
@@ -295,6 +318,10 @@ const saveHomework = async () => {
     alert(`第 ${overlong} 題的標題超過 ${QUESTION_TITLE_MAX} 字，請縮短或把詳細內容移到「題目說明」！`)
     return
   }
+  if (form.value.containsSensitiveData === null) {
+    alert('請先選擇此作業（含說明、題目與統一附件）是否包含敏感資料（是或否）')
+    return
+  }
 
   const formData = new FormData()
   formData.append('title', form.value.title)
@@ -303,6 +330,8 @@ const saveHomework = async () => {
   formData.append('description', form.value.description || '')
   formData.append('isGroupHomework', String(form.value.isGroupHomework))
   formData.append('allowLateSubmission', String(form.value.allowLateSubmission))
+  formData.append('deidentifyClassmates', String(Boolean(form.value.deidentifyClassmates)))
+  formData.append('containsSensitiveData', String(Boolean(form.value.containsSensitiveData)))
   formData.append('notify', notifyStudents.value ? 'true' : 'false')
 
   const questionsData = form.value.questions.map((q) => ({

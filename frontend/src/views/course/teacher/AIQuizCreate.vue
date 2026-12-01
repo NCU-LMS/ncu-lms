@@ -38,6 +38,12 @@
           </div>
         </div>
 
+        <SensitiveFileToggle
+          v-model="aiConfig.containsSensitiveData"
+          name="aiquiz-source-sensitive"
+          label="此測驗教材與內容是否包含敏感資料？"
+        />
+
         <div class="flex justify-end">
           <button
             type="button"
@@ -57,29 +63,39 @@
       <div class="bg-gray-100 px-5 py-3 border-b font-bold text-gray-700">
         測驗基本設定
       </div>
-      <div class="p-6 flex flex-col gap-5 md:flex-row">
-        <div class="flex-1">
-          <label class="block text-[15px] font-bold text-gray-700 mb-1.5">
-            測驗名稱 <span class="text-red-500">*</span>
-          </label>
-          <input
-            v-model="form.title"
-            type="text"
-            placeholder="例如：第一次平時測驗"
-            class="w-full bg-white border border-gray-300 rounded px-3 py-2 text-[15px] text-gray-800 focus:outline-none focus:border-[#337ab7] focus:bg-[#eef3fe] transition-colors"
-          />
+      <div class="p-6 flex flex-col gap-5">
+        <div class="flex flex-col gap-5 md:flex-row">
+          <div class="flex-1">
+            <label class="block text-[15px] font-bold text-gray-700 mb-1.5">
+              測驗名稱 <span class="text-red-500">*</span>
+            </label>
+            <input
+              v-model="form.title"
+              type="text"
+              placeholder="例如：第一次平時測驗"
+              class="w-full bg-white border border-gray-300 rounded px-3 py-2 text-[15px] text-gray-800 focus:outline-none focus:border-[#337ab7] focus:bg-[#eef3fe] transition-colors"
+            />
+          </div>
+
+          <div class="flex-1">
+            <label class="block text-[15px] font-bold text-gray-700 mb-1.5">
+              截止日期與時間 <span class="text-red-500">*</span>
+            </label>
+            <input
+              v-model="form.deadline"
+              type="datetime-local"
+              class="w-full bg-white border border-gray-300 rounded px-3 py-2 text-[15px] text-gray-800 focus:outline-none focus:border-[#337ab7] focus:bg-[#eef3fe] transition-colors"
+            />
+          </div>
         </div>
 
-        <div class="flex-1">
-          <label class="block text-[15px] font-bold text-gray-700 mb-1.5">
-            截止日期與時間 <span class="text-red-500">*</span>
-          </label>
-          <input
-            v-model="form.deadline"
-            type="datetime-local"
-            class="w-full bg-white border border-gray-300 rounded px-3 py-2 text-[15px] text-gray-800 focus:outline-none focus:border-[#337ab7] focus:bg-[#eef3fe] transition-colors"
-          />
-        </div>
+        <label class="flex items-start gap-2 text-sm text-gray-700">
+          <input v-model="form.deidentifyClassmates" type="checkbox" class="mt-0.5" />
+          <span>
+            去識別化同課程同學姓名與學號（AI 上雲）
+            <span class="block text-xs text-gray-500">開啟後，學生提交此測驗答案送往雲端 AI 產生回饋前，會一併匿名化本課程修課同學的姓名與學號（適用於可能提及同班同學的題目）。</span>
+          </span>
+        </label>
       </div>
     </div>
 
@@ -193,6 +209,7 @@ import { ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import api from '@/api/client.js'
 import { getUsernameFromToken } from '@/utils/auth.js'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -203,12 +220,14 @@ const teacherId = getUsernameFromToken() || localStorage.getItem('user') || ''
 const isGenerating = ref(false)
 const aiConfig = ref({
   file: null,
-  questionCount: 3
+  questionCount: 3,
+  containsSensitiveData: null
 })
 
 const form = ref({
   title: '',
   deadline: '',
+  deidentifyClassmates: false,
   questions: []
 })
 
@@ -220,16 +239,21 @@ const onReferenceFileChange = (event) => {
   const file = event.target.files?.[0] || null
   if (file && file.type === 'application/pdf') {
     aiConfig.value.file = file
+    aiConfig.value.containsSensitiveData = null
   } else if (file) {
     alert('請上傳 PDF 格式的檔案')
     event.target.value = ''
   }
 }
 
-// 🌐 呼叫 API：讓 AI 讀取 PDF 並產生題目
+// 呼叫 API：讓 AI 讀取 PDF 並產生題目
 const generateAIQuestions = async () => {
   if (!aiConfig.value.file) {
     alert('請先上傳一份教材 (PDF)！')
+    return
+  }
+  if (aiConfig.value.containsSensitiveData === null) {
+    alert('請先選擇此測驗教材與內容是否包含敏感資料（是或否）')
     return
   }
 
@@ -244,6 +268,7 @@ const generateAIQuestions = async () => {
     const formData = new FormData()
     formData.append('homework_files', aiConfig.value.file)
     formData.append('questionCount', aiConfig.value.questionCount)
+    formData.append('containsSensitiveData', String(Boolean(aiConfig.value.containsSensitiveData)))
 
     const { data } = await api.post(`/api/courses/${courseId}/aiquizzes/generate`, formData)
     form.value.questions = data.questions
@@ -299,10 +324,16 @@ const submitAssignment = async () => {
     alert('每道題目都必須填寫「題目內容」！')
     return
   }
+  if (aiConfig.value.containsSensitiveData === null) {
+    alert('請先選擇此測驗教材與內容是否包含敏感資料（是或否）')
+    return
+  }
 
   const formData = new FormData()
   formData.append('title', form.value.title)
   formData.append('teacherId', teacherId)
+  formData.append('containsSensitiveData', String(Boolean(aiConfig.value.containsSensitiveData)))
+  formData.append('deidentifyClassmates', String(Boolean(form.value.deidentifyClassmates)))
 
   const formattedDeadline = form.value.deadline.replace('T', ' ') + ':00'
   formData.append('deadline', formattedDeadline)

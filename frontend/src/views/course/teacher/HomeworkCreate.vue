@@ -55,6 +55,14 @@
           </span>
         </label>
 
+        <label class="flex items-start gap-2 text-sm text-gray-700">
+          <input v-model="form.deidentifyClassmates" type="checkbox" class="mt-0.5" />
+          <span>
+            去識別化同課程同學姓名與學號（AI 上雲）
+            <span class="block text-xs text-gray-500">開啟後，學生繳交此作業或使用作業 AI 時，送往雲端 AI 前會一併匿名化本課程修課同學的姓名與學號（適用於含同儕互評或可能提及同學的作業）。</span>
+          </span>
+        </label>
+
         <div>
           <label class="block text-[15px] font-bold text-gray-700 mb-1.5">
             統一附件 <span class="text-gray-500 font-normal text-sm">（選填，供全班學生下載，可複選）</span>
@@ -69,6 +77,12 @@
             <li v-for="(f, i) in homeworkFiles" :key="i">{{ f.name }}</li>
           </ul>
         </div>
+
+        <SensitiveFileToggle
+          v-model="form.containsSensitiveData"
+          name="hw-create-sensitive"
+          label="此作業（含說明、題目與統一附件）是否包含敏感資料？"
+        />
       </div>
     </div>
 
@@ -252,6 +266,7 @@ import { ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import api from '@/api/client.js'
 import { QUESTION_TITLE_MAX, titleLength, firstOverlongQuestion } from '@/utils/questionTitle.js'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -267,6 +282,8 @@ const form = ref({
   description: '',
   isGroupHomework: false,
   allowLateSubmission: false,
+  deidentifyClassmates: false,
+  containsSensitiveData: null,
   questions: [
     {
       title: '',
@@ -340,6 +357,11 @@ const submitAssignment = async () => {
     return
   }
 
+  if (form.value.containsSensitiveData === null) {
+    alert('請先選擇此作業（含說明、題目與統一附件）是否包含敏感資料（是或否）')
+    return
+  }
+
   const formData = new FormData()
 
   formData.append('title', form.value.title)
@@ -351,6 +373,8 @@ const submitAssignment = async () => {
   formData.append('description', form.value.description || '')
   formData.append('isGroupHomework', String(form.value.isGroupHomework))
   formData.append('allowLateSubmission', String(form.value.allowLateSubmission))
+  formData.append('deidentifyClassmates', String(Boolean(form.value.deidentifyClassmates)))
+  formData.append('containsSensitiveData', String(Boolean(form.value.containsSensitiveData)))
   formData.append('notify', notifyStudents.value ? 'true' : 'false')
 
   const questionsData = form.value.questions.map(q => ({

@@ -176,7 +176,15 @@
         </div>
       </div>
 
-      <div v-if="!homeworkData.isGraded" class="bg-gray-50 px-5 py-4 border-t flex flex-wrap justify-end items-center gap-3">
+      <div v-if="!homeworkData.isGraded" class="bg-gray-50 px-5 py-4 border-t space-y-3">
+        <SensitiveFileToggle
+          v-if="!homeworkData.isSubmitted"
+          v-model="containsSensitiveData"
+          :disabled="submissionClosed"
+          name="hw-submission-sensitive"
+          label="本次繳交內容（含文字作答與所有上傳檔案）是否包含敏感資料？"
+        />
+        <div class="flex flex-wrap justify-end items-center gap-3">
         <span v-if="homeworkData.isSubmitted && submissionClosed" class="text-xs text-red-600">
           已超過繳交截止時間，無法收回作業
         </span>
@@ -198,6 +206,7 @@
         >
           確認送出作業
         </button>
+        </div>
       </div>
     </div>
   </div>
@@ -268,6 +277,7 @@ import { useRoute } from 'vue-router'
 import api from '@/api/client.js'
 import { downloadFile } from '@/utils/files.js'
 import AttachmentIcon from '@/components/AttachmentIcon.vue'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const route = useRoute()
 const hwId = route.params.hwId
@@ -357,6 +367,7 @@ const legacyQuestionAttachment = (q) =>
 const answers = ref([]) // 存文字
 const files = ref([])
 const savedFiles = ref([])
+const containsSensitiveData = ref(null)
 const removedFileIndexes = ref([])
 
 const savedFileAt = (index) => savedFiles.value[index] || null
@@ -498,6 +509,8 @@ const loadData = async () => {
         parsedFiles = [{ file_name: mySub.file_name, file_path: mySub.file_path }]
       }
       savedFiles.value = Array.from({ length: hw.questions.length }, (_, i) => parsedFiles[i] || null)
+      // 每次未送出狀態都需要手動重新確認是否包含敏感資料（不預先勾選）
+      containsSensitiveData.value = subIsSubmitted ? Boolean(mySub?.contains_sensitive_data) : null
 
       if (mySub && mySub.answer_text) {
         try {
@@ -543,10 +556,15 @@ const submitHomework = async () => {
     alert('不能繳交空內容')
     return
   }
+  if (containsSensitiveData.value === null) {
+    alert('請先選擇本次繳交內容（含文字作答與上傳檔案）是否包含敏感資料（是或否）')
+    return
+  }
   try {
     const formData = new FormData()
 
     formData.append('answerText', JSON.stringify(answers.value))
+    formData.append('containsSensitiveData', String(Boolean(containsSensitiveData.value)))
 
     files.value.forEach((file, index) => {
       if (file) formData.append(`qfile_${index}`, file)

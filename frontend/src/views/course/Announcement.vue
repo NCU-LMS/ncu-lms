@@ -5,6 +5,7 @@ import api from '@/api/client.js'
 import ChatBot from '@/components/ChatBot.vue'
 import { downloadFile, getFileUrl } from '@/utils/files.js'
 import AttachmentIcon from '@/components/AttachmentIcon.vue'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,6 +26,7 @@ const newAnnouncement = ref({
   content: '',
   is_pinned: false,
   notify: true,
+  containsSensitiveData: null,
 })
 const keptAttachments = ref([])
 const announcementFiles = ref([])
@@ -33,7 +35,7 @@ const announcementFileInput = ref(null)
 const IMAGE_OR_PDF = /\.(pdf|png|jpe?g|gif|webp|bmp)$/i
 
 const resetAnnouncementForm = () => {
-  newAnnouncement.value = { title: '', content: '', is_pinned: false, notify: true }
+  newAnnouncement.value = { title: '', content: '', is_pinned: false, notify: true, containsSensitiveData: null }
   keptAttachments.value = []
   announcementFiles.value = []
   if (announcementFileInput.value) announcementFileInput.value.value = ''
@@ -164,6 +166,7 @@ const startEdit = (item) => {
     content: item.content || '',
     is_pinned: Boolean(item.is_pinned),
     notify: true,
+    containsSensitiveData: item.contains_sensitive_data == null ? null : Boolean(item.contains_sensitive_data),
   }
   keptAttachments.value = Array.isArray(item.attachments) ? [...item.attachments] : []
   announcementFiles.value = []
@@ -187,6 +190,10 @@ const createAnnouncement = async () => {
     alert('請填寫標題和內容')
     return
   }
+  if (newAnnouncement.value.containsSensitiveData === null) {
+    alert('請先選擇此公告（含內文與附件）是否包含敏感資料（是或否）')
+    return
+  }
 
   try {
     const formData = new FormData()
@@ -194,6 +201,7 @@ const createAnnouncement = async () => {
     formData.append('content', newAnnouncement.value.content)
     formData.append('is_pinned', newAnnouncement.value.is_pinned ? 'true' : 'false')
     formData.append('notify', newAnnouncement.value.notify ? 'true' : 'false')
+    formData.append('containsSensitiveData', String(Boolean(newAnnouncement.value.containsSensitiveData)))
     if (newAnnouncement.value.id) {
       formData.append(
         'keepAttachments',
@@ -404,6 +412,14 @@ watch(
         <ul v-if="announcementFiles.length" class="mt-2 text-xs text-green-700 space-y-0.5 list-disc list-inside">
           <li v-for="(file, i) in announcementFiles" :key="i">{{ file.name }}</li>
         </ul>
+      </div>
+
+      <div class="mb-3">
+        <SensitiveFileToggle
+          v-model="newAnnouncement.containsSensitiveData"
+          name="announcement-sensitive"
+          label="此公告（含內文與附件）是否包含敏感資料？"
+        />
       </div>
 
       <label class="flex items-start gap-2 mb-2 text-gray-700">
