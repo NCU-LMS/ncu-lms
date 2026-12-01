@@ -1,5 +1,9 @@
 import { isCloudAiTarget } from "../utils/openaiHelper.js";
-import { deidentifyText, resolveScopedIdentities } from "../utils/deidentify.js";
+import {
+  createPseudonymSession,
+  deidentifyText,
+  resolveScopedIdentities,
+} from "../utils/deidentify.js";
 
 /**
  * AI 上雲前去識別化統一閘道
@@ -10,9 +14,17 @@ import { deidentifyText, resolveScopedIdentities } from "../utils/deidentify.js"
  *    直接回傳原文、不額外查詢資料庫。
  * 2. 預設不匿名化教師帳號與教師姓名（excludeTeachers: true），避免老師教材、作業說明或公告中的
  *    教師署名被錯誤遮蔽；老師上傳的資料改為檢查課程修課同學名單（deidentifyClassmates: true）。
- * 3. 學生端可上傳內容（個別作業、AI 測驗、討論主題）則依老師在該活動上的開關決定是否納入全班同學名單，
- *    並依該筆資料的 containsSensitiveData 旗標決定是否啟用信箱、台灣手機、身分證字號與中央大學學號正則搜尋。
+ * 3. 上雲時預設一律自動遮蔽低誤判、高敏感個資（Email、台灣手機號碼、含檢查碼驗證的台灣身分證字號）；
+ *    使用者勾選 containsSensitiveData 時再額外啟用較易與一般數字重疊的中央大學 9 碼學號正則掃描。
+ * 4. 上雲時預設啟用單次請求內一致性的偽匿名化（[學生A] / [學號A]、[學生B] / [學號B]），
+ *    並支援同一次 AI 請求內的多個 sanitizer 共用同一個記憶體內 session，請求結束即釋放。
  */
+
+export const CLOUD_BASELINE_PATTERNS = Object.freeze({
+  email: true,
+  twPhone: true,
+  twNationalId: true,
+});
 
 function parsePositiveInt(value) {
   if (typeof value === "number") {
@@ -41,19 +53,37 @@ function normalizeAccountIdentifiers(raw) {
 }
 
 function buildPatternFlags(overrideOptions = {}, defaultContainsSensitive = false) {
-  if (overrideOptions.patterns !== undefined) {
-    return overrideOptions.patterns;
-  }
   const containsSensitive =
     typeof overrideOptions.containsSensitiveData === "boolean"
       ? overrideOptions.containsSensitiveData
       : Boolean(defaultContainsSensitive);
-  return containsSensitive ? true : false;
+
+  if (overrideOptions.patterns === false) {
+    return false;
+  }
+  if (overrideOptions.patterns === true) {
+    return true;
+  }
+  if (overrideOptions.patterns && typeof overrideOptions.patterns === "object") {
+    return {
+      ...CLOUD_BASELINE_PATTERNS,
+      ncuStudentId: containsSensitive,
+      ...overrideOptions.patterns,
+    };
+  }
+  return {
+    ...CLOUD_BASELINE_PATTERNS,
+    ncuStudentId: containsSensitive,
+  };
 }
 
 export const AiPrivacyService = {
   shouldDeidentify(options = {}) {
     return isCloudAiTarget(options);
+  },
+
+  createSession() {
+    return createPseudonymSession();
   },
 
   /**
@@ -152,14 +182,28 @@ export const AiPrivacyService = {
     }
 
     const defaultContainsSensitive = Boolean(context.containsSensitiveData);
+    const usePseudonym =
+      options.pseudonymize !== undefined
+        ? Boolean(options.pseudonymize)
+        : context.pseudonymize !== false;
+    const pseudonymSession = usePseudonym
+      ? options.pseudonymSession || context.pseudonymSession || createPseudonymSession()
+      : null;
 
     const sanitize = (text, itemOptions = {}) => {
       if (text == null || text === "") return "";
       const patterns = buildPatternFlags(itemOptions, defaultContainsSensitive);
+      const itemUsePseudonym =
+        itemOptions.pseudonymize !== undefined ? Boolean(itemOptions.pseudonymize) : usePseudonym;
+      const itemSession = itemUsePseudonym
+        ? itemOptions.pseudonymSession || pseudonymSession || createPseudonymSession()
+        : null;
       return deidentifyText(String(text), identities, {
         ...options,
         ...itemOptions,
         patterns,
+        pseudonymize: itemUsePseudonym,
+        pseudonymSession: itemSession,
       });
     };
 
@@ -178,6 +222,7 @@ export const AiPrivacyService = {
       enabled: true,
       identities,
       deidentifyClassmates,
+      session: pseudonymSession,
       sanitize,
       sanitizeMessages,
     };
@@ -186,7 +231,10 @@ export const AiPrivacyService = {
   /**
    * 老師上傳資料專用便捷方法：不匿名化教師姓名與帳號，僅檢查同課程同學名單與敏感資料旗標
    */
-  async createTeacherContentSanitizer({ courseId = null, courseCode = null, containsSensitiveData = false } = {}, options = {}) {
+  async createTeacherContentSanitizer(
+    { courseId = null, courseCode = null, containsSensitiveData = false, pseudonymSession = null } = {},
+    options = {},
+  ) {
     return this.createSanitizer(
       {
         accountIdentifier: null,
@@ -195,6 +243,7 @@ export const AiPrivacyService = {
         deidentifyClassmates: true,
         excludeTeachers: true,
         containsSensitiveData: Boolean(containsSensitiveData),
+        pseudonymSession,
       },
       options,
     );

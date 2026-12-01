@@ -13,9 +13,11 @@ export const CourseAiService = {
     const student = studentRows[0];
     const promptData = await CourseAiModel.getPromptsByCourseId(course.id);
     const history = await CourseAiModel.getChatHistory(course.id, student.id);
+    const privacySession = AiPrivacyService.createSession();
     const teacherContentSanitizer = await AiPrivacyService.createTeacherContentSanitizer({
       courseId: course.id,
       courseCode,
+      pseudonymSession: privacySession,
     });
     const studentSanitizer = await AiPrivacyService.createSanitizer({
       accountIdentifier: studentCode,
@@ -24,6 +26,7 @@ export const CourseAiService = {
       groupMembers: true,
       deidentifyClassmates: false,
       excludeTeachers: true,
+      pseudonymSession: privacySession,
     });
 
     let extraInfo = "";
@@ -123,8 +126,8 @@ export const CourseAiService = {
     
       extraInfo += `
 【學生資訊】
-姓名：${student.name}
-學號：${student.student_id}
+姓名：${studentSanitizer.sanitize(student.name || "")}
+學號：${studentSanitizer.sanitize(student.student_id || "")}
       
 已交作業：
 `;
@@ -133,7 +136,7 @@ export const CourseAiService = {
         extraInfo += "- 無\n";
       } else {
         submitted.forEach(r => {
-          extraInfo += `- ${r.title}\n`;
+          extraInfo += `- ${teacherContentSanitizer.sanitize(r.title || "")}\n`;
         });
       }
     
@@ -144,7 +147,7 @@ export const CourseAiService = {
         extraInfo += "- 無\n";
       } else {
         missing.forEach(r => {
-          extraInfo += `- ${r.title}（截止 ${r.deadline || "未設定"}）\n`;
+          extraInfo += `- ${teacherContentSanitizer.sanitize(r.title || "")}（截止 ${r.deadline || "未設定"}）\n`;
         });
       }
     }
@@ -209,13 +212,13 @@ export const CourseAiService = {
         const status = g.is_submitted ? "已繳交" : "未繳交";
     
         extraInfo += `
-作業：${g.title}
+作業：${teacherContentSanitizer.sanitize(g.title || "")}
 截止：${g.deadline || "未設定"}
 狀態：${status}
         
 📊 個人成績：
 - 分數：${g.score || "未評分"}
-- 評語：${g.feedback || "無"}
+- 評語：${g.feedback ? teacherContentSanitizer.sanitize(g.feedback) : "無"}
 - 繳交時間：${g.submitted_at || "未繳交"}
         
 📊 班級統計：
@@ -233,14 +236,17 @@ export const CourseAiService = {
 
 
     await CourseAiModel.saveMessage(course.id, student.id, 'user', userMessage);
-    const safeExtraInfo = studentSanitizer.sanitize(extraInfo);
+    const safeExtraInfo = extraInfo;
     const safeHistory = studentSanitizer.sanitizeMessages(
       history.map(h => ({ role: h.role, content: h.message })),
     );
     const safeUserMessage = studentSanitizer.sanitize(userMessage);
 
+    const safeChatPrompt = promptData.chat_prompt
+      ? teacherContentSanitizer.sanitize(promptData.chat_prompt)
+      : "你是一位大學課程助教。";
     const reply = await OpenAiHelper.chat([
-      { role: "system", content: promptData.chat_prompt || "你是一位大學課程助教。" },
+      { role: "system", content: safeChatPrompt },
       { role: "system", content: `輔助資料：${safeExtraInfo}` },
       ...safeHistory,
       { role: "user", content: safeUserMessage }

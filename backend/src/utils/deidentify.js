@@ -17,6 +17,16 @@ export const DEFAULT_PLACEHOLDERS = Object.freeze({
   ncuStudentId: "[學號]",
 });
 
+export const DEFAULT_PSEUDONYM_PREFIXES = Object.freeze({
+  name: "學生",
+  teacherName: "教師",
+  studentId: "學號",
+  email: "信箱",
+  twPhone: "手機號碼",
+  twNationalId: "身分證字號",
+  ncuStudentId: "學號",
+});
+
 export const DEFAULT_PATTERN_OPTIONS = Object.freeze({
   email: false,
   twPhone: false,
@@ -323,6 +333,129 @@ function resolvePlaceholders(customPlaceholders = {}) {
   };
 }
 
+function resolvePseudonymPrefixes(customPrefixes = {}) {
+  return {
+    name: customPrefixes?.name ?? DEFAULT_PSEUDONYM_PREFIXES.name,
+    teacherName: customPrefixes?.teacherName ?? DEFAULT_PSEUDONYM_PREFIXES.teacherName,
+    studentId: customPrefixes?.studentId ?? DEFAULT_PSEUDONYM_PREFIXES.studentId,
+    email: customPrefixes?.email ?? DEFAULT_PSEUDONYM_PREFIXES.email,
+    twPhone: customPrefixes?.twPhone ?? DEFAULT_PSEUDONYM_PREFIXES.twPhone,
+    twNationalId: customPrefixes?.twNationalId ?? DEFAULT_PSEUDONYM_PREFIXES.twNationalId,
+    ncuStudentId: customPrefixes?.ncuStudentId ?? DEFAULT_PSEUDONYM_PREFIXES.ncuStudentId,
+  };
+}
+
+function indexToAlphaLabel(index) {
+  let n = index;
+  let label = "";
+  while (n >= 0) {
+    label = String.fromCharCode(65 + (n % 26)) + label;
+    n = Math.floor(n / 26) - 1;
+  }
+  return label;
+}
+
+/**
+ * 建立單次 AI 請求內共用的一致性偽匿名化工作階段（僅存在記憶體中，請求結束即釋放）
+ * 同一個學生在同次請求中不論以姓名或學號出現，皆對應相同代號（如 [學生A] / [學號A]）
+ */
+export function createPseudonymSession() {
+  const maps = {
+    person: new Map(),
+    email: new Map(),
+    twPhone: new Map(),
+    twNationalId: new Map(),
+  };
+  const counters = {
+    person: 0,
+    email: 0,
+    twPhone: 0,
+    twNationalId: 0,
+  };
+
+  function getOrAssign(bucket, key) {
+    const map = maps[bucket];
+    if (map.has(key)) return map.get(key);
+    const label = indexToAlphaLabel(counters[bucket]);
+    counters[bucket] += 1;
+    map.set(key, label);
+    return label;
+  }
+
+  return {
+    getPersonLabel(personKey) {
+      return getOrAssign("person", personKey);
+    },
+    getPatternLabel(bucket, normalizedValue) {
+      return getOrAssign(bucket, normalizedValue);
+    },
+  };
+}
+
+function buildPersonKey(identity) {
+  const rawId = identity?.studentId ?? identity?.student_id ?? identity?.username ?? null;
+  if (rawId != null && String(rawId).trim() !== "") {
+    return `id:${toHalfwidthAlnumAndSpace(String(rawId)).trim().toLowerCase()}`;
+  }
+  if (typeof identity?.name === "string" && identity.name.trim() !== "") {
+    const normName = toHalfwidthAlnumAndSpace(identity.name).replace(/[ \t\u00A0]+/g, " ").trim().toLowerCase();
+    return `name:${normName}`;
+  }
+  return null;
+}
+
+function normalizeEmailForSession(matched) {
+  return toHalfwidthAlnumAndSpace(matched).trim().toLowerCase().replace(/＠/g, "@");
+}
+
+function normalizeTwPhoneForSession(matched) {
+  const digits = toHalfwidthAlnumAndSpace(matched).replace(/[^0-9]/g, "");
+  return digits.replace(/^8860?9/, "09");
+}
+
+function normalizeTwNationalIdForSession(matched) {
+  return toHalfwidthAlnumAndSpace(matched).trim().toUpperCase();
+}
+
+function normalizeNcuStudentIdForSession(matched) {
+  return toHalfwidthAlnumAndSpace(matched).replace(/[- \t\u00A0\u3000－]/g, "");
+}
+
+function resolveReplacement(rule, matched, pseudonymCtx) {
+  if (!pseudonymCtx) return rule.placeholder;
+  const { session, prefixes } = pseudonymCtx;
+
+  if (rule.type === "name") {
+    const key = rule.personKey || `name:${toHalfwidthAlnumAndSpace(matched).replace(/[ \t\u00A0]+/g, "").toLowerCase()}`;
+    const label = session.getPersonLabel(key);
+    const prefix = rule.identityRole === "teacher" ? prefixes.teacherName : prefixes.name;
+    return `[${prefix}${label}]`;
+  }
+  if (rule.type === "studentId") {
+    const key = rule.personKey || `id:${toHalfwidthAlnumAndSpace(matched).trim().toLowerCase()}`;
+    const label = session.getPersonLabel(key);
+    return `[${prefixes.studentId}${label}]`;
+  }
+  if (rule.type === "ncuStudentId") {
+    const digits = normalizeNcuStudentIdForSession(matched);
+    const label = session.getPersonLabel(`id:${digits}`);
+    return `[${prefixes.ncuStudentId}${label}]`;
+  }
+  if (rule.type === "email") {
+    const label = session.getPatternLabel("email", normalizeEmailForSession(matched));
+    return `[${prefixes.email}${label}]`;
+  }
+  if (rule.type === "twPhone") {
+    const label = session.getPatternLabel("twPhone", normalizeTwPhoneForSession(matched));
+    return `[${prefixes.twPhone}${label}]`;
+  }
+  if (rule.type === "twNationalId") {
+    const label = session.getPatternLabel("twNationalId", normalizeTwNationalIdForSession(matched));
+    return `[${prefixes.twNationalId}${label}]`;
+  }
+  return rule.placeholder;
+}
+
 function buildRules(identities, options = {}) {
   const placeholders = resolvePlaceholders(options.placeholders);
   const patternFlags = normalizePatternOptions(options.patterns);
@@ -333,6 +466,8 @@ function buildRules(identities, options = {}) {
   const seen = new Set();
 
   for (const identity of identities) {
+    const personKey = buildPersonKey(identity);
+    const identityRole = identity?.role || null;
     const idCandidates = [identity.studentId, identity.student_id, identity.username];
     for (const candidate of idCandidates) {
       const built = buildStudentIdPattern(candidate, minStudentIdLength);
@@ -345,6 +480,8 @@ function buildRules(identities, options = {}) {
         rawLength: built.raw.length,
         pattern: built.pattern,
         placeholder: placeholders.studentId,
+        personKey,
+        identityRole,
       });
     }
 
@@ -358,6 +495,8 @@ function buildRules(identities, options = {}) {
           rawLength: builtName.raw.length,
           pattern: builtName.pattern,
           placeholder: placeholders.name,
+          personKey,
+          identityRole,
         });
       }
     }
@@ -413,7 +552,7 @@ function buildRules(identities, options = {}) {
   return finalRules;
 }
 
-function applyRules(text, rules, counts) {
+function applyRules(text, rules, counts, pseudonymCtx = null) {
   if (!text || rules.length === 0) return text;
   const combined = new RegExp(rules.map((r) => `(${r.pattern})`).join("|"), "g");
 
@@ -426,10 +565,10 @@ function applyRules(text, rules, counts) {
           // 驗證未通過（例如疑似身分證字號檢查碼不符）時，改用其餘規則重跑該片段，
           // 避免意外吞掉內含的中央大學學號或帳號資訊
           const fallbackRules = rules.filter((candidate) => candidate !== rule);
-          return applyRules(matched, fallbackRules, counts);
+          return applyRules(matched, fallbackRules, counts, pseudonymCtx);
         }
         counts[rule.type] += 1;
-        return rule.placeholder;
+        return resolveReplacement(rule, matched, pseudonymCtx);
       }
     }
     return matched;
@@ -442,7 +581,10 @@ function applyRules(text, rules, counts) {
  * @param {string|null|undefined} text 待去識別化的文字內容
  * @param {object|object[]|null} identity 帳號身分（{ name, studentId, student_id, username }）或陣列；僅使用正則規則時可傳 null
  * @param {object} [options]
- * @param {{ name?: string, studentId?: string, email?: string, twPhone?: string, twNationalId?: string, ncuStudentId?: string }} [options.placeholders] 自訂替換佔位符
+ * @param {{ name?: string, studentId?: string, email?: string, twPhone?: string, twNationalId?: string, ncuStudentId?: string }} [options.placeholders] 自訂替換佔位符（pseudonymize 為 false 時生效）
+ * @param {boolean} [options.pseudonymize=false] 是否啟用一致性代號（如 [學生A] / [學號A]）
+ * @param {object} [options.pseudonymSession] 跨多段文字共用之偽匿名化工作階段（由 createPseudonymSession 建立）
+ * @param {{ name?: string, teacherName?: string, studentId?: string, email?: string, twPhone?: string, twNationalId?: string, ncuStudentId?: string }} [options.pseudonymPrefixes] 自訂一致性代號前綴
  * @param {boolean|{ email?: boolean, twPhone?: boolean, twNationalId?: boolean, ncuStudentId?: boolean }} [options.patterns] 可開關的敏感資料正則搜尋
  * @param {boolean} [options.validateTwNationalIdChecksum=true] 身分證字號是否驗證官方檢查碼
  * @param {boolean} [options.includeLegacyNcuStudentId=true] 中央大學學號是否包含 99 學年度以前舊制
@@ -467,7 +609,15 @@ export function deidentifyTextWithReport(text, identity, options = {}) {
     return { text, masked: false, counts };
   }
 
-  const anonymized = applyRules(text, rules, counts);
+  const usePseudonym = Boolean(options.pseudonymize || options.pseudonymSession);
+  const pseudonymCtx = usePseudonym
+    ? {
+      session: options.pseudonymSession || createPseudonymSession(),
+      prefixes: resolvePseudonymPrefixes(options.pseudonymPrefixes),
+    }
+    : null;
+
+  const anonymized = applyRules(text, rules, counts, pseudonymCtx);
   const totalReplaced = Object.values(counts).reduce((sum, n) => sum + n, 0);
 
   return {

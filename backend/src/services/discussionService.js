@@ -177,6 +177,7 @@ export const DiscussionService = {
     threadChain.reverse(); // 將歷史順序轉正
 
     // 討論主題本文與附件：不匿名化老師，檢查課程同學名單與主題敏感旗標
+    const privacySession = AiPrivacyService.createSession();
     const roomSensitive = Boolean(roomInfo.contains_sensitive_data || roomInfo.file_contains_sensitive_data);
     const roomSanitizer = await AiPrivacyService.createSanitizer({
       accountIdentifier: roomInfo.created_by || null,
@@ -185,6 +186,7 @@ export const DiscussionService = {
       deidentifyClassmates: true,
       excludeTeachers: true,
       containsSensitiveData: roomSensitive,
+      pseudonymSession: privacySession,
     });
 
     // 討論留言串：匿名化參與學生（與同組組員），並依此討論主題的 deidentify_classmates 與各則留言敏感旗標處理
@@ -195,10 +197,12 @@ export const DiscussionService = {
       groupMembers: true,
       deidentifyClassmates: Boolean(roomInfo.deidentify_classmates),
       excludeTeachers: true,
+      pseudonymSession: privacySession,
     });
 
     const safeTitle = roomSanitizer.sanitize(roomInfo.title || "", { containsSensitiveData: roomSensitive });
     const safeRoomContent = roomSanitizer.sanitize(roomInfo.content || "", { containsSensitiveData: roomSensitive });
+    const safeRoomPrompt = roomSanitizer.sanitize(roomInfo.ai_prompt || "", { containsSensitiveData: roomSensitive });
     const safePdfText = pdfText
       ? roomSanitizer.sanitize(pdfText, { containsSensitiveData: roomSensitive })
       : "";
@@ -212,7 +216,7 @@ export const DiscussionService = {
     // 4. 統一透過 OpenAiHelper 呼叫 AI（支援雲端／地端切換）
     try {
       const aiReply = await OpenAiHelper.chat([
-        { role: "system", content: roomInfo.ai_prompt },
+        { role: "system", content: safeRoomPrompt },
         { role: "user", content: finalUserPrompt },
       ]);
 

@@ -24,7 +24,7 @@
           class="mt-0.5"
           @change="$emit('update:modelValue', false)"
         />
-        <span>否，不含敏感資料</span>
+        <span>否，不含其他敏感資料（送往雲端 AI 前仍會自動遮蔽信箱、台灣手機與身分證字號）</span>
       </label>
       <label class="flex items-start gap-2 cursor-pointer" :class="{ 'opacity-60 cursor-not-allowed': disabled }">
         <input
@@ -35,7 +35,7 @@
           class="mt-0.5"
           @change="$emit('update:modelValue', true)"
         />
-        <span>是，包含敏感資料（送往雲端 AI 前將匿名化信箱、台灣手機號碼、身分證字號與中央大學學號）</span>
+        <span>是，包含其他敏感資料（除自動遮蔽信箱、台灣手機與身分證字號外，額外掃描中央大學 9 碼學號）</span>
       </label>
     </div>
   </div>

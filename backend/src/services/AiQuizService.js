@@ -120,6 +120,12 @@ export const AIQuizService = {
      */
     async submitStudentAnswers(quizId, studentId, studentName, answers, containsSensitiveData = false) {
         const quiz = await AIQuizModel.getQuizById(quizId);
+        const privacySession = AiPrivacyService.createSession();
+        const teacherContentSanitizer = await AiPrivacyService.createTeacherContentSanitizer({
+            courseCode: quiz?.courseId || null,
+            containsSensitiveData: Boolean(quiz?.sourceFileContainsSensitiveData),
+            pseudonymSession: privacySession,
+        });
         const sanitizer = await AiPrivacyService.createSanitizer({
             accountIdentifier: studentId ? { username: studentId, name: studentName || null } : null,
             courseCode: quiz?.courseId || null,
@@ -127,6 +133,7 @@ export const AIQuizService = {
             deidentifyClassmates: Boolean(quiz?.deidentifyClassmates),
             excludeTeachers: true,
             containsSensitiveData: Boolean(containsSensitiveData),
+            pseudonymSession: privacySession,
         });
         
         for (const [questionId, answerText] of Object.entries(answers)) {
@@ -134,7 +141,8 @@ export const AIQuizService = {
 
             // 1. 找出該題目的討論引導 Prompt
             const question = quiz.questions.find(q => q.id === questionId);
-            const discussionPrompt = question?.discussionPrompt || "請對學生的回答給予一般性回饋。";
+            const rawDiscussionPrompt = question?.discussionPrompt || "請對學生的回答給予一般性回饋。";
+            const safeDiscussionPrompt = teacherContentSanitizer.sanitize(rawDiscussionPrompt);
             const safeAnswerText = sanitizer.sanitize(answerText, {
                 containsSensitiveData: Boolean(containsSensitiveData),
             });
@@ -144,7 +152,7 @@ export const AIQuizService = {
                 { 
                     role: "system", 
                     content: `你是一位教學助教。請根據老師提供的【引導設定】來回覆學生的回答。
-                             老師的引導設定為：${discussionPrompt}` 
+                             老師的引導設定為：${safeDiscussionPrompt}` 
                 },
                 { role: "user", content: `學生的回答是：${safeAnswerText}\n\n請根據上述設定給予學生回饋。` }
             ]);

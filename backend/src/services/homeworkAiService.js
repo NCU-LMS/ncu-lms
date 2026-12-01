@@ -120,10 +120,13 @@ export const HomeworkAiService = {
     const sub = await HomeworkModel.getSubmissionDetail(submissionId);
     if (!sub) throw new Error("找不到繳交紀錄");
 
+    const privacySession = AiPrivacyService.createSession();
+
     // 老師端作業說明與附件：不匿名老師，但檢查同課程同學名單與作業敏感資料旗標
     const teacherContentSanitizer = await AiPrivacyService.createTeacherContentSanitizer({
       courseCode: hw.course_id,
       containsSensitiveData: Boolean(hw.contains_sensitive_data),
+      pseudonymSession: privacySession,
     });
 
     // 學生端作答與檔案：匿名化本人（與小組組員），並依此作業的 deidentify_classmates 與繳交敏感旗標處理
@@ -135,6 +138,7 @@ export const HomeworkAiService = {
       deidentifyClassmates: Boolean(hw.deidentify_classmates),
       excludeTeachers: true,
       containsSensitiveData: Boolean(sub.contains_sensitive_data),
+      pseudonymSession: privacySession,
     });
 
     const attachmentContext = await this.buildHomeworkAttachmentContext(hw, teacherContentSanitizer);
@@ -177,18 +181,20 @@ export const HomeworkAiService = {
       }
     }
 
+    const safeGradingPrompt = teacherContentSanitizer.sanitize(prompts.grading_prompt || "");
     const system = `你是協助大學教師預評分的助手。輸出必須為單一 JSON。此題滿分為 ${maxForThis} 分。\n` +
       `JSON 鍵名：suggested_score（數字）, reason（給老師看的評分理由）, feedback（可直接給學生的評語）。\n` +
-      `請嚴格依照「教師準則」評分。\n課程評分提示：${prompts.grading_prompt}`;
+      `請嚴格依照「教師準則」評分。\n課程評分提示：${safeGradingPrompt}`;
 
     const safeHomeworkInfo = teacherContentSanitizer.sanitize(this.homeworkInfo(hw));
     const safeQuestionTitle = teacherContentSanitizer.sanitize(q.title || "");
     const safeQuestionDesc = teacherContentSanitizer.sanitize(q.description || "");
+    const safeQuestionPrompt = teacherContentSanitizer.sanitize(q.ai_prompt || "");
     const userContent = [
       safeHomeworkInfo,
       `題目：${safeQuestionTitle}`,
       `說明：${safeQuestionDesc}`,
-      `教師準則：${q.ai_prompt}`,
+      `教師準則：${safeQuestionPrompt}`,
       attachmentContext,
       `學生作答：${studentBlock}`
     ].filter(Boolean).join("\n");
@@ -250,9 +256,11 @@ export const HomeworkAiService = {
   async chatWithTutor(hwId, questionId, messages, studentUsername = null) {
     const { hw, q } = await this.loadQuestionContext(hwId, questionId);
     const prompts = await this.promptsForCourse(hw.course_id);
+    const privacySession = AiPrivacyService.createSession();
     const teacherContentSanitizer = await AiPrivacyService.createTeacherContentSanitizer({
       courseCode: hw.course_id,
       containsSensitiveData: Boolean(hw.contains_sensitive_data),
+      pseudonymSession: privacySession,
     });
     const studentSanitizer = await AiPrivacyService.createSanitizer({
       accountIdentifier: studentUsername,
@@ -260,6 +268,7 @@ export const HomeworkAiService = {
       groupMembers: Boolean(hw.is_group_homework),
       deidentifyClassmates: Boolean(hw.deidentify_classmates),
       excludeTeachers: true,
+      pseudonymSession: privacySession,
     });
     const attachmentContext = await this.buildHomeworkAttachmentContext(hw, teacherContentSanitizer);
     const history = (Array.isArray(messages) ? messages : [])
@@ -271,8 +280,8 @@ export const HomeworkAiService = {
       teacherContentSanitizer.sanitize(this.homeworkInfo(hw)),
       `目前討論的子題：${teacherContentSanitizer.sanitize(q.title || "")}`,
       `題目說明：${teacherContentSanitizer.sanitize(q.description || "")}`,
-      `教師指示：${q.discussion_prompt || q.ai_prompt}`,
-      `課程討論提示：${prompts.discussion_prompt}`,
+      `教師指示：${teacherContentSanitizer.sanitize(q.discussion_prompt || q.ai_prompt || "")}`,
+      `課程討論提示：${teacherContentSanitizer.sanitize(prompts.discussion_prompt || "")}`,
       attachmentContext
     ].filter(Boolean).join("\n");
 

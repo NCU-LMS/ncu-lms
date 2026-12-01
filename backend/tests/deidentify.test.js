@@ -4,6 +4,7 @@ import {
   DEFAULT_PLACEHOLDERS,
   DEFAULT_PATTERN_OPTIONS,
   DEFAULT_SCOPE_OPTIONS,
+  createPseudonymSession,
   isValidTwNationalId,
   isValidNcuStudentId,
   deidentifyText,
@@ -693,5 +694,55 @@ describe("resolveAccountIdentity / resolveScopedIdentities / deidentifyTextForAc
 
     // Then 至少將傳入的學號識別字匿名化
     assert.equal(fallback, "學號 [學號] 的筆記");
+  });
+});
+
+describe("單次請求內一致性偽匿名化（pseudonymize / createPseudonymSession）", () => {
+  it("同一個學生的姓名與學號對應同一代號，且多人之間互不混淆", () => {
+    // Given 小組報告同時提及兩位組員的姓名與學號，以及重複出現的手機／信箱
+    const identities = [
+      { name: "王小明", studentId: "112502501", role: "student" },
+      { name: "陳小華", studentId: "112502502", role: "student" },
+    ];
+    const text =
+      "組長王小明（112502501）負責前端，陳小華（112502502）負責後端。" +
+      "王小明再次確認 112502502 的程式；聯絡 0912-345-678 或 0912345678，" +
+      "信箱 a@ncu.edu.tw、b@ncu.edu.tw、A@NCU.EDU.TW，另附他系學號 114302059 與 114-302-059。";
+
+    // When 開啟 pseudonymize 與敏感資料正則
+    const result = deidentifyText(text, identities, {
+      pseudonymize: true,
+      patterns: true,
+    });
+
+    // Then 王小明/112502501 對應 A、陳小華/112502502 對應 B、外部學號 114302059 對應 C，且同支手機與同信箱維持同一代號
+    assert.equal(
+      result,
+      "組長[學生A]（[學號A]）負責前端，[學生B]（[學號B]）負責後端。" +
+        "[學生A]再次確認 [學號B] 的程式；聯絡 [手機號碼A] 或 [手機號碼A]，" +
+        "信箱 [信箱A]、[信箱B]、[信箱A]，另附他系學號 [學號C] 與 [學號C]。",
+    );
+  });
+
+  it("透過 createPseudonymSession 跨多段文字保持一致代號，且超過 26 人自動進位 AA", () => {
+    const session = createPseudonymSession();
+    const identities = [
+      { name: "王小明", studentId: "112502501", role: "student" },
+      { name: "林大強", studentId: "112502503", role: "student" },
+    ];
+
+    const first = deidentifyText("112502503 先提出問題", identities, { pseudonymSession: session });
+    const second = deidentifyText("王小明回覆林大強（112502503）", identities, { pseudonymSession: session });
+
+    assert.equal(first, "[學號A] 先提出問題");
+    assert.equal(second, "[學生B]回覆[學生A]（[學號A]）");
+
+    // 驗證超過 26 位學生時自動進位至 AA
+    const rolloverSession = createPseudonymSession();
+    for (let i = 0; i < 26; i++) {
+      const expected = String.fromCharCode(65 + i);
+      assert.equal(rolloverSession.getPersonLabel(`id:s${i}`), expected);
+    }
+    assert.equal(rolloverSession.getPersonLabel("id:s26"), "AA");
   });
 });

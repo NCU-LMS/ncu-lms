@@ -114,25 +114,28 @@ describe("AiPrivacyService 雲端去識別化與地端直通閘道", () => {
     assert.deepEqual(sanitizer.sanitizeMessages(msgs), msgs);
   });
 
-  it("老師上傳資料（createTeacherContentSanitizer）不匿名化教師姓名與帳號，但會遮蔽班上同學資料", async () => {
-    // Given 老師撰寫的公告或作業說明包含教師署名、學生範例姓名與敏感資料
+  it("老師上傳資料（createTeacherContentSanitizer）不匿名化教師姓名與帳號，但會遮蔽班上同學資料與預設高敏感個資", async () => {
+    // Given 老師撰寫的公告或作業說明包含教師署名、學生範例姓名、手機、信箱、身分證與外部中央大學學號
     const mocks = createMocks();
-    const text = "授課教師林老師 (prof_lin) 公告：請林大強（112502503）補交，聯絡 0912-345-678。";
+    const text =
+      "授課教師林老師 (prof_lin) 公告：請林大強（112502503）補交，聯絡 0912-345-678、demo@ncu.edu.tw、身分證 A123456789，另參考 114302059。";
 
-    // When 使用 createTeacherContentSanitizer（未勾選敏感資料）
+    // When 使用 createTeacherContentSanitizer（未勾選含額外敏感資料）
+    // Then 教師保留、同學以一致性代號遮蔽、手機/信箱/身分證自動預設遮蔽，但 9 碼純數字學號不啟用正則掃描
     const sanitizerNoSensitive = await AiPrivacyService.createTeacherContentSanitizer(
       { courseCode: "CS101", containsSensitiveData: false },
       { ...mocks, deploymentMode: "cloud" },
     );
     assert.equal(
       sanitizerNoSensitive.sanitize(text),
-      "授課教師林老師 (prof_lin) 公告：請[姓名]（[學號]）補交，聯絡 0912-345-678。",
+      "授課教師林老師 (prof_lin) 公告：請[學生A]（[學號A]）補交，聯絡 [手機號碼A]、[信箱A]、身分證 [身分證字號A]，另參考 114302059。",
     );
 
     // When 勾選含敏感資料
+    // Then 額外啟用中央大學 9 碼學號正則掃描，且與同 session 既有代號不衝突
     assert.equal(
       sanitizerNoSensitive.sanitize(text, { containsSensitiveData: true }),
-      "授課教師林老師 (prof_lin) 公告：請[姓名]（[學號]）補交，聯絡 [手機號碼]。",
+      "授課教師林老師 (prof_lin) 公告：請[學生A]（[學號A]）補交，聯絡 [手機號碼A]、[信箱A]、身分證 [身分證字號A]，另參考 [學號B]。",
     );
   });
 
@@ -148,14 +151,14 @@ describe("AiPrivacyService 雲端去識別化與地端直通閘道", () => {
       { ...mocks, deploymentMode: "cloud" },
     );
 
-    // Then 學生王小明被匿名化，林老師與 prof_lin 保持原樣
+    // Then 學生王小明被匿名化為 [學生A] / [學號A]，林老師與 prof_lin 保持原樣
     assert.equal(
       sanitizer.sanitize("林老師 (prof_lin) 回覆王小明 (112502501)"),
-      "林老師 (prof_lin) 回覆[姓名] ([學號])",
+      "林老師 (prof_lin) 回覆[學生A] ([學號A])",
     );
   });
 
-  it("雲端 AI 模式下依單一活動 deidentifyClassmates 與敏感資料旗標決定遮蔽範圍", async () => {
+  it("雲端 AI 模式下預設自動遮蔽信箱/手機/身分證，並依單一活動 deidentifyClassmates 與敏感旗標控制同學名單與學號正則", async () => {
     // Given 此作業未開啟同學去識別化（deidentifyClassmates = false）
     const mocksOff = createMocks();
     const text =
@@ -172,18 +175,18 @@ describe("AiPrivacyService 雲端去識別化與地端直通閘道", () => {
       { ...mocksOff, deploymentMode: "cloud" },
     );
 
-    // When 繳交未勾選含敏感資料
-    // Then 僅遮蔽本人與組員，不遮蔽他組同學與四種正則敏感資料
+    // When 繳交未勾選含額外敏感資料
+    // Then 本人與組員以一致性代號遮蔽、信箱/手機/身分證自動預設遮蔽，他組同學與 9 碼中央大學學號保留
     assert.equal(
       sanitizerOff.sanitize(text, { containsSensitiveData: false }),
-      "組長[姓名]，組員[姓名]，他組林大強，信箱 114302059@cc.ncu.edu.tw，手機 0912-345-678，身分證 A123456789，學號 114302059",
+      "組長[學生A]，組員[學生B]，他組林大強，信箱 [信箱A]，手機 [手機號碼A]，身分證 [身分證字號A]，學號 114302059",
     );
 
     // When 繳交勾選含敏感資料
-    // Then 啟用 Email、台灣手機、身分證字號與中央大學學號正則遮蔽
+    // Then 額外啟用中央大學 9 碼學號正則遮蔽
     assert.equal(
       sanitizerOff.sanitize(text, { containsSensitiveData: true }),
-      "組長[姓名]，組員[姓名]，他組林大強，信箱 [信箱]，手機 [手機號碼]，身分證 [身分證字號]，學號 [學號]",
+      "組長[學生A]，組員[學生B]，他組林大強，信箱 [信箱A]，手機 [手機號碼A]，身分證 [身分證字號A]，學號 [學號C]",
     );
 
     // Given 此作業（或 AI 測驗／討論主題）開啟同學去識別化（deidentifyClassmates = true）
@@ -197,10 +200,36 @@ describe("AiPrivacyService 雲端去識別化與地端直通閘道", () => {
       { ...mocksOn, deploymentMode: "cloud" },
     );
 
-    // Then 同課程同學林大強也一併匿名化
+    // Then 同課程同學林大強也一併以不同代號匿名化，保留指代關係
     assert.equal(
-      sanitizerOn.sanitize("王小明互評林大強的報告"),
-      "[姓名]互評[姓名]的報告",
+      sanitizerOn.sanitize("王小明互評林大強的報告，林大強回應王小明"),
+      "[學生A]互評[學生B]的報告，[學生B]回應[學生A]",
     );
+  });
+
+  it("同一次請求內多個 sanitizer 共用 session 時，老師題目與學生作答中的同一學生維持一致代號", async () => {
+    const mocks = createMocks();
+    const sharedSession = AiPrivacyService.createSession();
+
+    const teacherSanitizer = await AiPrivacyService.createTeacherContentSanitizer(
+      { courseCode: "CS101", pseudonymSession: sharedSession },
+      { ...mocks, deploymentMode: "cloud" },
+    );
+    const studentSanitizer = await AiPrivacyService.createSanitizer(
+      {
+        accountIdentifier: "112502501",
+        courseCode: "CS101",
+        groupMembers: true,
+        deidentifyClassmates: false,
+        pseudonymSession: sharedSession,
+      },
+      { ...mocks, deploymentMode: "cloud" },
+    );
+
+    const safePrompt = teacherSanitizer.sanitize("請檢視王小明與林大強的分組進度");
+    const safeAnswer = studentSanitizer.sanitize("我是王小明（112502501），與陳小華合作");
+
+    assert.equal(safePrompt, "請檢視[學生A]與[學生B]的分組進度");
+    assert.equal(safeAnswer, "我是[學生A]（[學號A]），與[學生C]合作");
   });
 });
