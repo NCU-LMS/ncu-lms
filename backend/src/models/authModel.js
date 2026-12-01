@@ -36,6 +36,11 @@ export const AuthModel = {
     return rows[0];
   },
 
+  async findAccountById(accountId) {
+    const [rows] = await pool.execute("SELECT * FROM accounts WHERE id = ?", [accountId]);
+    return rows[0] || null;
+  },
+
   async findAccountByEmail(email) {
     const [rows] = await pool.execute(
       "SELECT * FROM accounts WHERE email IS NOT NULL AND LOWER(email) = LOWER(?) LIMIT 1",

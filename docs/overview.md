@@ -518,6 +518,7 @@ backend/
     └── utils/
         ├── openaiHelper.js     # 呼叫 OpenAI（支援 jsonMode）
         ├── pdfHelper.js        # 擷取 PDF 文字（預設前 20 頁、最多 50,000 字）
+        ├── deidentify.js       # 送往外部 AI 前將對應帳號姓名、學號匿名化
         ├── jwt.js / mailer.js / aiJsonParse.js / dbHistoryLogger.js / ensureSchema.js
 ```
 

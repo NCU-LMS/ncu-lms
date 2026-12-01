@@ -92,6 +92,7 @@
 - `createAccount`：寫入 `accounts` 表（可傳入 transaction connection）
 - `findAccountByUsernameOrEmail`：登入時查帳號（帳號或 email 都可比對）
 - `findAccountByUsername`：依帳號名稱查帳號
+- `findAccountById`：依 `accounts.id` 查帳號（供去識別化工具等依帳號代理鍵查詢身分使用）
 - `getRoleByUsername`：查該帳號的角色
 - `createStudent`、`createTeacher`、`createAdmin`：各自寫入 `students` / `teachers` / `admins` 表（皆可傳入 transaction connection）
 - `countAdmins`：算目前有幾個管理員帳號（`seedAdmin.js` 用來避免重複建立）
