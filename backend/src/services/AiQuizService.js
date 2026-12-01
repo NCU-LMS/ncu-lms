@@ -3,18 +3,28 @@ import { OpenAiHelper } from '../utils/openaiHelper.js';
 import { PdfHelper } from '../utils/pdfHelper.js';
 import { v4 as uuidv4 } from 'uuid';
 import { NotificationService, previewText } from './notificationService.js';
+import { AiPrivacyService } from './aiPrivacyService.js';
 
 export const AIQuizService = {
     /**
      * 解析 PDF 並透過 OpenAI 產生測驗題目
      */
-    async generateQuestionsFromPdf(filePath, count) {
+    async generateQuestionsFromPdf(filePath, count, options = {}) {
         // 1. 擷取 PDF 文字 (使用你提供的 PdfHelper)
         const pdfText = await PdfHelper.extractText(filePath, 20);
         
         if (!pdfText || pdfText.trim() === '') {
             throw new Error('無法從 PDF 擷取到文字，請確認檔案內容');
         }
+
+        // 老師上傳教材出題：不匿名化教師姓名與帳號，僅檢查課程同學名單與敏感資料旗標
+        const sanitizer = await AiPrivacyService.createTeacherContentSanitizer({
+            courseCode: options.courseCode || null,
+            containsSensitiveData: Boolean(options.containsSensitiveData),
+        });
+        const safePdfText = sanitizer.sanitize(pdfText, {
+            containsSensitiveData: Boolean(options.containsSensitiveData),
+        });
 
         // 2. 組裝給 OpenAI 的 Prompt
         const prompt = `
@@ -30,7 +40,7 @@ export const AIQuizService = {
             }
             
             教材內容：
-            ${pdfText}
+            ${safePdfText}
         `;
 
         // 3. 呼叫 OpenAI API (使用你提供的 OpenAiHelper)
@@ -108,8 +118,16 @@ export const AIQuizService = {
     /**
      * 學生提交測驗答案：即時產生 AI 評論並儲存
      */
-    async submitStudentAnswers(quizId, studentId, studentName, answers) {
+    async submitStudentAnswers(quizId, studentId, studentName, answers, containsSensitiveData = false) {
         const quiz = await AIQuizModel.getQuizById(quizId);
+        const sanitizer = await AiPrivacyService.createSanitizer({
+            accountIdentifier: studentId ? { username: studentId, name: studentName || null } : null,
+            courseCode: quiz?.courseId || null,
+            groupMembers: true,
+            deidentifyClassmates: Boolean(quiz?.deidentifyClassmates),
+            excludeTeachers: true,
+            containsSensitiveData: Boolean(containsSensitiveData),
+        });
         
         for (const [questionId, answerText] of Object.entries(answers)) {
             if (!answerText || answerText.trim() === '') continue;
@@ -117,19 +135,29 @@ export const AIQuizService = {
             // 1. 找出該題目的討論引導 Prompt
             const question = quiz.questions.find(q => q.id === questionId);
             const discussionPrompt = question?.discussionPrompt || "請對學生的回答給予一般性回饋。";
+            const safeAnswerText = sanitizer.sanitize(answerText, {
+                containsSensitiveData: Boolean(containsSensitiveData),
+            });
 
-            // 2. 呼叫 OpenAI 產生即時評論
+            // 2. 呼叫 OpenAI 產生即時評論（僅上雲時去識別化，資料庫仍保留原始作答）
             const aiFeedback = await OpenAiHelper.chat([
                 { 
                     role: "system", 
                     content: `你是一位教學助教。請根據老師提供的【引導設定】來回覆學生的回答。
                              老師的引導設定為：${discussionPrompt}` 
                 },
-                { role: "user", content: `學生的回答是：${answerText}\n\n請根據上述設定給予學生回饋。` }
+                { role: "user", content: `學生的回答是：${safeAnswerText}\n\n請根據上述設定給予學生回饋。` }
             ]);
 
             // 3. 儲存作答與 AI 評論
-            await AIQuizModel.saveStudentAnswer(questionId, studentId, studentName, answerText, aiFeedback);
+            await AIQuizModel.saveStudentAnswer(
+                questionId,
+                studentId,
+                studentName,
+                answerText,
+                aiFeedback,
+                Boolean(containsSensitiveData),
+            );
         }
         return true;
     },

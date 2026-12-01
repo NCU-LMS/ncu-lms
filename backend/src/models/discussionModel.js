@@ -32,10 +32,32 @@ export const DiscussionModel = {
     return rows;
   },
 
-  async createRoom(courseId, title, content, aiPrompt, filePath, createdBy = null) {
+  async createRoom(
+    courseId,
+    title,
+    content,
+    aiPrompt,
+    filePath,
+    createdBy = null,
+    containsSensitiveData = false,
+    deidentifyClassmates = false,
+  ) {
+    const isSensitive = containsSensitiveData ? 1 : 0;
     const [result] = await pool.execute(
-      "INSERT INTO discussion_rooms (course_id, title, content, ai_prompt, file_path, created_by) VALUES (?, ?, ?, ?, ?, ?)",
-      [courseId, title, content || "", aiPrompt || "", filePath, createdBy]
+      `INSERT INTO discussion_rooms
+       (course_id, title, content, ai_prompt, file_path, created_by, file_contains_sensitive_data, contains_sensitive_data, deidentify_classmates)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        courseId,
+        title,
+        content || "",
+        aiPrompt || "",
+        filePath,
+        createdBy,
+        filePath ? isSensitive : 0,
+        isSensitive,
+        deidentifyClassmates ? 1 : 0,
+      ]
     );
     return result.insertId;
   },
@@ -46,8 +68,9 @@ export const DiscussionModel = {
 
   async getRoomById(roomId) {
     const [rows] = await pool.execute(
-      `SELECT r.id, r.title, r.content, r.ai_prompt, r.file_path, r.course_id,
-              c.course_code, c.course_name
+      `SELECT r.id, r.title, r.content, r.ai_prompt, r.file_path,
+              r.file_contains_sensitive_data, r.contains_sensitive_data, r.deidentify_classmates,
+              r.created_by, r.course_id, c.course_code, c.course_name
        FROM discussion_rooms r
        LEFT JOIN courses c ON c.id = r.course_id
        WHERE r.id = ?`,
@@ -98,27 +121,44 @@ export const DiscussionModel = {
     await pool.execute("DELETE FROM threads WHERE id = ?", [threadId]);
   },
 
-  async updateRoom(roomId, { title, content, aiPrompt, filePath, clearFile }) {
+  async updateRoom(
+    roomId,
+    { title, content, aiPrompt, filePath, clearFile, containsSensitiveData, fileContainsSensitiveData, deidentifyClassmates },
+  ) {
     const room = await this.getRoomById(roomId);
     if (!room) return;
+    const nextFilePath = clearFile ? null : filePath || room.file_path;
+    const rawSensitive = containsSensitiveData !== undefined ? containsSensitiveData : fileContainsSensitiveData;
+    const nextSensitive =
+      rawSensitive !== undefined
+        ? Boolean(rawSensitive)
+        : Boolean(room.contains_sensitive_data || room.file_contains_sensitive_data);
+    const nextDeidentifyClassmates =
+      deidentifyClassmates !== undefined
+        ? Boolean(deidentifyClassmates)
+        : Boolean(room.deidentify_classmates);
     await pool.execute(
       `UPDATE discussion_rooms
-       SET title = ?, content = ?, ai_prompt = ?, file_path = ?
+       SET title = ?, content = ?, ai_prompt = ?, file_path = ?,
+           file_contains_sensitive_data = ?, contains_sensitive_data = ?, deidentify_classmates = ?
        WHERE id = ?`,
       [
         title ?? room.title,
         content ?? room.content,
         aiPrompt ?? room.ai_prompt,
-        clearFile ? null : filePath || room.file_path,
+        nextFilePath,
+        nextFilePath && nextSensitive ? 1 : 0,
+        nextSensitive ? 1 : 0,
+        nextDeidentifyClassmates ? 1 : 0,
         roomId,
       ],
     );
   },
 
-  async createThread(roomId, studentDbId, content, parentThreadId) {
+  async createThread(roomId, studentDbId, content, parentThreadId, containsSensitiveData = false) {
     const [result] = await pool.execute(
-      "INSERT INTO threads (room_id, student_id, content, parent_thread_id) VALUES (?, ?, ?, ?)",
-      [roomId, studentDbId, content, parentThreadId || null]
+      "INSERT INTO threads (room_id, student_id, content, parent_thread_id, contains_sensitive_data) VALUES (?, ?, ?, ?, ?)",
+      [roomId, studentDbId, content, parentThreadId || null, containsSensitiveData ? 1 : 0]
     );
     return result.insertId;
   },
@@ -126,7 +166,8 @@ export const DiscussionModel = {
   // 取得單一留言的父層資訊 (供 AI 追溯歷史紀錄使用)
   async getParentThreadInfo(threadId) {
     const [rows] = await pool.execute(`
-      SELECT t.parent_thread_id, t.content, t.student_id,
+      SELECT t.parent_thread_id, t.content, t.student_id, t.contains_sensitive_data,
+             a.username AS author_username,
              CASE WHEN EXISTS (
                SELECT 1 FROM enrollments e
                JOIN students s ON s.id = e.student_id

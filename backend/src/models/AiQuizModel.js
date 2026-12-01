@@ -11,14 +11,31 @@ export const AIQuizModel = {
             await connection.beginTransaction();
 
             const quizId = uuidv4();
-            const { courseId, teacherId, title, sourceFile, deadline } = quizData;
+            const {
+                courseId,
+                teacherId,
+                title,
+                sourceFile,
+                sourceFileContainsSensitiveData,
+                deidentifyClassmates,
+                deadline,
+            } = quizData;
 
             // 1. 插入測驗主表
             const quizSql = `
-                INSERT INTO AIQuizzes (id, courseId, teacherId, title, sourceFile, deadline)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO AIQuizzes (id, courseId, teacherId, title, sourceFile, sourceFileContainsSensitiveData, deidentifyClassmates, deadline)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             `;
-            await connection.execute(quizSql, [quizId, courseId, teacherId, title, sourceFile, deadline]);
+            await connection.execute(quizSql, [
+                quizId,
+                courseId,
+                teacherId,
+                title,
+                sourceFile,
+                sourceFileContainsSensitiveData ? 1 : 0,
+                deidentifyClassmates ? 1 : 0,
+                deadline,
+            ]);
 
             // 2. 插入題目表
             const questionSql = `
@@ -89,17 +106,26 @@ export const AIQuizModel = {
     /**
      * 儲存學生作答紀錄與 AI 回饋
      */
-    async saveStudentAnswer(questionId, studentId, studentName, answerText, aiFeedback) {
+    async saveStudentAnswer(questionId, studentId, studentName, answerText, aiFeedback, containsSensitiveData = false) {
         const sql = `
-            INSERT INTO StudentAnswers (id, questionId, studentId, studentName, answerText, aiFeedback)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO StudentAnswers (id, questionId, studentId, studentName, answerText, aiFeedback, containsSensitiveData)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE 
                 answerText = VALUES(answerText), 
-                aiFeedback = VALUES(aiFeedback), 
+                aiFeedback = VALUES(aiFeedback),
+                containsSensitiveData = VALUES(containsSensitiveData),
                 submitTime = CURRENT_TIMESTAMP
         `;
         const id = uuidv4();
-        await pool.execute(sql, [id, questionId, studentId, studentName, answerText, aiFeedback]);
+        await pool.execute(sql, [
+            id,
+            questionId,
+            studentId,
+            studentName,
+            answerText,
+            aiFeedback,
+            containsSensitiveData ? 1 : 0,
+        ]);
         return id;
     },
 

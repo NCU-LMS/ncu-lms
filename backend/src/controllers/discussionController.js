@@ -16,10 +16,35 @@ export const DiscussionController = {
 
   async createRoom(req, res) {
     try {
-      const { course_code, title, content, ai_prompt } = req.body;
+      const {
+        course_code,
+        title,
+        content,
+        ai_prompt,
+        containsSensitiveData,
+        file_contains_sensitive_data,
+        deidentifyClassmates,
+        deidentify_classmates,
+      } = req.body;
       if (!course_code || !title) return res.status(400).json({ message: "缺少必要參數" });
 
-      await DiscussionService.createDiscussion(course_code, title, content, ai_prompt, req.file, req.user?.username);
+      const rawSensitive = containsSensitiveData ?? file_contains_sensitive_data;
+      const isSensitive = rawSensitive === true || rawSensitive === "true" || rawSensitive === "1";
+      const isStaff = ["teacher", "ta"].includes(req.user?.role);
+      const rawDeidentify = deidentifyClassmates ?? deidentify_classmates;
+      const shouldDeidentifyClassmates =
+        isStaff && (rawDeidentify === true || rawDeidentify === "true" || rawDeidentify === "1");
+
+      await DiscussionService.createDiscussion(
+        course_code,
+        title,
+        content,
+        ai_prompt,
+        req.file,
+        req.user?.username,
+        isSensitive,
+        shouldDeidentifyClassmates,
+      );
       res.json({ message: "討論區建立成功" });
     } catch (error) {
       const msg = error.message || "";
@@ -32,13 +57,34 @@ export const DiscussionController = {
 
   async updateRoom(req, res) {
     try {
-      const { title, content, ai_prompt, clearFile } = req.body;
+      const {
+        title,
+        content,
+        ai_prompt,
+        clearFile,
+        containsSensitiveData,
+        file_contains_sensitive_data,
+        deidentifyClassmates,
+        deidentify_classmates,
+      } = req.body;
+      const rawSensitive = containsSensitiveData ?? file_contains_sensitive_data;
+      const nextSensitive =
+        rawSensitive === undefined
+          ? undefined
+          : rawSensitive === true || rawSensitive === "true" || rawSensitive === "1";
+      const rawDeidentify = deidentifyClassmates ?? deidentify_classmates;
+      const nextDeidentify =
+        rawDeidentify === undefined
+          ? undefined
+          : rawDeidentify === true || rawDeidentify === "true" || rawDeidentify === "1";
       await DiscussionService.updateDiscussion(req.params.id, {
         title,
         content,
         aiPrompt: ai_prompt,
         file: req.file,
         clearFile,
+        containsSensitiveData: nextSensitive,
+        deidentifyClassmates: nextDeidentify,
       });
       res.json({ message: "討論主題已更新" });
     } catch (error) {
@@ -99,8 +145,13 @@ export const DiscussionController = {
 
   async addThread(req, res) {
     try {
-      const { content, parent_thread_id, request_ai } = req.body;
+      const { content, parent_thread_id, request_ai, containsSensitiveData } = req.body;
       if (!content) return res.status(400).json({ message: "內容不能為空" });
+
+      const isSensitive =
+        containsSensitiveData === true ||
+        containsSensitiveData === "true" ||
+        containsSensitiveData === "1";
 
       await DiscussionService.addThreadAndTriggerAI(
         req.params.roomId,
@@ -109,6 +160,7 @@ export const DiscussionController = {
         parent_thread_id,
         request_ai === true || request_ai === "true",
         req.user.role,
+        isSensitive,
       );
       res.json({ message: "發表成功" });
     } catch {

@@ -16,23 +16,30 @@ export const MaterialService = {
     return await MaterialModel.getByCourseId(courseId);
   },
 
-  async uploadMaterial(courseId, uploaderId, file) {
+  async uploadMaterial(courseId, uploaderId, file, containsSensitiveData = false) {
     if (!file) throw new Error("未提供檔案");
 
     // 處理 Multer 的原始檔名編碼問題
     const fileName = Buffer.from(file.originalname, "latin1").toString("utf8");
     const filePath = `/uploads/${file.filename}`;
 
-    const materialId = await MaterialModel.create(courseId, uploaderId, fileName, filePath);
+    const materialId = await MaterialModel.create(
+      courseId,
+      uploaderId,
+      fileName,
+      filePath,
+      Boolean(containsSensitiveData),
+    );
     
     return {
       id: materialId,
       fileName,
-      filePath
+      filePath,
+      containsSensitiveData: Boolean(containsSensitiveData),
     };
   },
 
-  async replaceMaterial(courseId, materialId, uploaderId, file) {
+  async replaceMaterial(courseId, materialId, uploaderId, file, containsSensitiveData = false) {
     if (!file) throw new Error("未提供檔案");
     const material = await MaterialModel.getById(materialId);
     if (!material) throw new Error("找不到教材");
@@ -47,8 +54,20 @@ export const MaterialService = {
         if (err && err.code !== "ENOENT") throw err;
       }
     }
-    await MaterialModel.replaceFile(materialId, uploaderId, fileName, filePath);
-    return { id: Number(materialId), fileName, filePath, uploaderName: uploaderId };
+    await MaterialModel.replaceFile(
+      materialId,
+      uploaderId,
+      fileName,
+      filePath,
+      Boolean(containsSensitiveData),
+    );
+    return {
+      id: Number(materialId),
+      fileName,
+      filePath,
+      uploaderName: uploaderId,
+      containsSensitiveData: Boolean(containsSensitiveData),
+    };
   },
 
   async deleteMaterial(courseId, materialId) {

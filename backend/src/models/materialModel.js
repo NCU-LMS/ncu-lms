@@ -5,7 +5,9 @@ export const MaterialModel = {
   async getByCourseId(courseId) {
     const [rows] = await pool.execute(
       `SELECT m.id, m.course_id as courseId, m.uploader_id as uploaderId,
-              m.file_name as fileName, m.file_path as filePath, m.created_at as createdAt,
+              m.file_name as fileName, m.file_path as filePath,
+              m.contains_sensitive_data as containsSensitiveData,
+              m.created_at as createdAt,
               COALESCE(
                 (SELECT name FROM teachers WHERE teacher_id = m.uploader_id LIMIT 1),
                 (SELECT name FROM students WHERE student_id = m.uploader_id LIMIT 1),
@@ -16,31 +18,34 @@ export const MaterialModel = {
        ORDER BY m.created_at DESC`,
       [courseId]
     );
-    return rows;
+    return rows.map((row) => ({ ...row, containsSensitiveData: Boolean(row.containsSensitiveData) }));
   },
 
   // 儲存新教材資訊
-  async create(courseId, uploaderId, fileName, filePath) {
+  async create(courseId, uploaderId, fileName, filePath, containsSensitiveData = false) {
     const [result] = await pool.execute(
-      "INSERT INTO course_materials (course_id, uploader_id, file_name, file_path) VALUES (?, ?, ?, ?)",
-      [courseId, uploaderId || null, fileName, filePath]
+      "INSERT INTO course_materials (course_id, uploader_id, file_name, file_path, contains_sensitive_data) VALUES (?, ?, ?, ?, ?)",
+      [courseId, uploaderId || null, fileName, filePath, containsSensitiveData ? 1 : 0]
     );
     return result.insertId;
   },
 
   async getById(materialId) {
     const [rows] = await pool.execute(
-      `SELECT id, course_id as courseId, uploader_id as uploaderId, file_name as fileName, file_path as filePath
+      `SELECT id, course_id as courseId, uploader_id as uploaderId,
+              file_name as fileName, file_path as filePath,
+              contains_sensitive_data as containsSensitiveData
        FROM course_materials WHERE id = ?`,
       [materialId]
     );
-    return rows[0] || null;
+    if (!rows[0]) return null;
+    return { ...rows[0], containsSensitiveData: Boolean(rows[0].containsSensitiveData) };
   },
 
-  async replaceFile(materialId, uploaderId, fileName, filePath) {
+  async replaceFile(materialId, uploaderId, fileName, filePath, containsSensitiveData = false) {
     await pool.execute(
-      "UPDATE course_materials SET uploader_id = ?, file_name = ?, file_path = ?, created_at = CURRENT_TIMESTAMP WHERE id = ?",
-      [uploaderId || null, fileName, filePath, materialId],
+      "UPDATE course_materials SET uploader_id = ?, file_name = ?, file_path = ?, contains_sensitive_data = ?, created_at = CURRENT_TIMESTAMP WHERE id = ?",
+      [uploaderId || null, fileName, filePath, containsSensitiveData ? 1 : 0, materialId],
     );
   },
 

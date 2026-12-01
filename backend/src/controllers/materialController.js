@@ -1,5 +1,9 @@
 import { MaterialService } from "../services/materialService.js";
 
+function toBool(value) {
+  return value === true || value === "true" || value === "1";
+}
+
 export const MaterialController = {
   async getMaterials(req, res) {
     try {
@@ -14,8 +18,14 @@ export const MaterialController = {
   async uploadMaterial(req, res) {
     try {
       const { courseId } = req.params;
+      const containsSensitiveData = toBool(req.body?.containsSensitiveData);
 
-      const result = await MaterialService.uploadMaterial(courseId, req.user.username, req.file);
+      const result = await MaterialService.uploadMaterial(
+        courseId,
+        req.user.username,
+        req.file,
+        containsSensitiveData,
+      );
 
       res.json({
         message: "教材上傳成功",
@@ -33,11 +43,13 @@ export const MaterialController = {
   async replaceMaterial(req, res) {
     try {
       const { courseId, materialId } = req.params;
+      const containsSensitiveData = toBool(req.body?.containsSensitiveData);
       const material = await MaterialService.replaceMaterial(
         courseId,
         materialId,
         req.user.username,
         req.file,
+        containsSensitiveData,
       );
       res.json({ message: "教材已更新", material });
     } catch (error) {

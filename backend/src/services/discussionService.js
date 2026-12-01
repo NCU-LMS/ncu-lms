@@ -2,6 +2,8 @@ import { DiscussionModel } from "../models/discussionModel.js";
 import { CourseModel } from "../models/courseModel.js";
 import { AuthModel } from "../models/authModel.js";
 import { PdfHelper } from "../utils/pdfHelper.js";
+import { OpenAiHelper } from "../utils/openaiHelper.js";
+import { AiPrivacyService } from "./aiPrivacyService.js";
 import { NotificationService, previewText } from "./notificationService.js";
 
 export const DiscussionService = {
@@ -11,12 +13,30 @@ export const DiscussionService = {
     return DiscussionModel.getRoomsByCourseId(course.id);
   },
 
-  async createDiscussion(courseCode, title, content, aiPrompt, file, actorUsername = null) {
+  async createDiscussion(
+    courseCode,
+    title,
+    content,
+    aiPrompt,
+    file,
+    actorUsername = null,
+    containsSensitiveData = false,
+    deidentifyClassmates = false,
+  ) {
     const course = await CourseModel.findCourseByCode(courseCode);
     if (!course) throw new Error("找不到課程");
 
     const filePath = file ? `uploads/${file.filename}` : null;
-    const roomId = await DiscussionModel.createRoom(course.id, title, content, aiPrompt, filePath, actorUsername);
+    const roomId = await DiscussionModel.createRoom(
+      course.id,
+      title,
+      content,
+      aiPrompt,
+      filePath,
+      actorUsername,
+      containsSensitiveData,
+      deidentifyClassmates,
+    );
 
     try {
       await NotificationService.notifyByCourseCode({
@@ -33,7 +53,10 @@ export const DiscussionService = {
     }
   },
 
-  async updateDiscussion(roomId, { title, content, aiPrompt, file, clearFile }) {
+  async updateDiscussion(
+    roomId,
+    { title, content, aiPrompt, file, clearFile, containsSensitiveData, fileContainsSensitiveData, deidentifyClassmates },
+  ) {
     const room = await DiscussionModel.getRoomById(roomId);
     if (!room) throw new Error("找不到討論區");
     const filePath = file ? `uploads/${file.filename}` : null;
@@ -43,6 +66,9 @@ export const DiscussionService = {
       aiPrompt,
       filePath,
       clearFile: clearFile === true || clearFile === "1" || clearFile === "true",
+      containsSensitiveData,
+      fileContainsSensitiveData,
+      deidentifyClassmates,
     });
   },
 
@@ -80,12 +106,26 @@ export const DiscussionService = {
     return { room, threads };
   },
 
-  async addThreadAndTriggerAI(roomId, userId, content, parentThreadId, requestAi = false, actorRole = null) {
+  async addThreadAndTriggerAI(
+    roomId,
+    userId,
+    content,
+    parentThreadId,
+    requestAi = false,
+    actorRole = null,
+    containsSensitiveData = false,
+  ) {
     const user = await AuthModel.findAccountByUsernameOrEmail(userId);
     if (!user) throw new Error("找不到使用者");
 
     // 1. 寫入使用者留言
-    const newThreadId = await DiscussionModel.createThread(roomId, user.id, content, parentThreadId);
+    const newThreadId = await DiscussionModel.createThread(
+      roomId,
+      user.id,
+      content,
+      parentThreadId,
+      containsSensitiveData,
+    );
 
     const roomInfo = await DiscussionModel.getRoomById(roomId);
     if (roomInfo?.course_code) {
@@ -111,43 +151,70 @@ export const DiscussionService = {
     let currentUserRoleStr = posterRole === "teacher" ? "老師" : posterRole === "ta" ? "助教" : "學生";
     const pdfText = await PdfHelper.extractText(roomInfo.file_path);
 
-    // 3. 追溯對話歷史
-    let threadChain = [{ role: currentUserRoleStr, content }];
+    // 3. 追溯對話歷史並蒐集學生參與者帳號供上雲前去識別化（不匿名化教師帳號與姓名）
+    let threadChain = [
+      { role: currentUserRoleStr, content, containsSensitiveData: Boolean(containsSensitiveData) },
+    ];
+    const studentParticipants = new Set();
+    if (user.role !== "teacher") studentParticipants.add(user.username);
     let currentParentId = parentThreadId;
 
     while (currentParentId) {
       const pRow = await DiscussionModel.getParentThreadInfo(currentParentId);
       if (!pRow) break;
 
+      if (pRow.author_username && pRow.acc_role !== "teacher") {
+        studentParticipants.add(pRow.author_username);
+      }
       let pRoleStr = pRow.student_id === "AI" ? "AI" : pRow.acc_role === "teacher" ? "老師" : pRow.acc_role === "ta" ? "助教" : "學生";
-      threadChain.push({ role: pRoleStr, content: pRow.content });
+      threadChain.push({
+        role: pRoleStr,
+        content: pRow.content,
+        containsSensitiveData: Boolean(pRow.contains_sensitive_data),
+      });
       currentParentId = pRow.parent_thread_id;
     }
     threadChain.reverse(); // 將歷史順序轉正
 
-    let formattedConversation = threadChain.map(msg => `(${msg.role}): ${msg.content}`).join('\n');
-    let contextString = `主題:${roomInfo.title}\n內容:${roomInfo.content || ''}\n`;
-    if (pdfText) contextString += `\n【附件PDF內容】:\n${pdfText}\n`;
+    // 討論主題本文與附件：不匿名化老師，檢查課程同學名單與主題敏感旗標
+    const roomSensitive = Boolean(roomInfo.contains_sensitive_data || roomInfo.file_contains_sensitive_data);
+    const roomSanitizer = await AiPrivacyService.createSanitizer({
+      accountIdentifier: roomInfo.created_by || null,
+      courseId: roomInfo.course_id,
+      courseCode: roomInfo.course_code,
+      deidentifyClassmates: true,
+      excludeTeachers: true,
+      containsSensitiveData: roomSensitive,
+    });
+
+    // 討論留言串：匿名化參與學生（與同組組員），並依此討論主題的 deidentify_classmates 與各則留言敏感旗標處理
+    const threadSanitizer = await AiPrivacyService.createSanitizer({
+      accountIdentifier: [...studentParticipants],
+      courseId: roomInfo.course_id,
+      courseCode: roomInfo.course_code,
+      groupMembers: true,
+      deidentifyClassmates: Boolean(roomInfo.deidentify_classmates),
+      excludeTeachers: true,
+    });
+
+    const safeTitle = roomSanitizer.sanitize(roomInfo.title || "", { containsSensitiveData: roomSensitive });
+    const safeRoomContent = roomSanitizer.sanitize(roomInfo.content || "", { containsSensitiveData: roomSensitive });
+    const safePdfText = pdfText
+      ? roomSanitizer.sanitize(pdfText, { containsSensitiveData: roomSensitive })
+      : "";
+    const formattedConversation = threadChain
+      .map((msg) => `(${msg.role}): ${threadSanitizer.sanitize(msg.content || "", { containsSensitiveData: msg.containsSensitiveData })}`)
+      .join("\n");
+    let contextString = `主題:${safeTitle}\n內容:${safeRoomContent}\n`;
+    if (safePdfText) contextString += `\n【附件PDF內容】:\n${safePdfText}\n`;
     const finalUserPrompt = `{\n${contextString}\n【歷史討論紀錄】:\n${formattedConversation}}`;
 
-    // 4. 呼叫 OpenAI
+    // 4. 統一透過 OpenAiHelper 呼叫 AI（支援雲端／地端切換）
     try {
-      const response = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          model: process.env.OPENAI_MODEL || "gpt-4o-mini",
-          messages: [
-            { role: "system", content: roomInfo.ai_prompt },
-            { role: "user", content: finalUserPrompt }
-          ]
-        })
-      });
-      const data = await response.json();
-      const aiReply = data.choices?.[0]?.message?.content;
+      const aiReply = await OpenAiHelper.chat([
+        { role: "system", content: roomInfo.ai_prompt },
+        { role: "user", content: finalUserPrompt },
+      ]);
 
       // 5. 寫入 AI 回覆
       if (aiReply) {
