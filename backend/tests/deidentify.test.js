@@ -2,9 +2,14 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_PLACEHOLDERS,
+  DEFAULT_PATTERN_OPTIONS,
+  DEFAULT_SCOPE_OPTIONS,
+  isValidTwNationalId,
+  isValidNcuStudentId,
   deidentifyText,
   deidentifyTextWithReport,
   resolveAccountIdentity,
+  resolveScopedIdentities,
   deidentifyTextForAccount,
   deidentifyTextForAccountWithReport,
 } from "../src/utils/deidentify.js";
@@ -29,7 +34,100 @@ function createMockAuthModel({ accounts = [], students = [], teachers = [], admi
   };
 }
 
-describe("deidentifyText / deidentifyTextWithReport", () => {
+function createMockGroupModel({ memberships = [], students = [] } = {}) {
+  const nameOf = (studentId) => students.find((s) => s.student_id === studentId)?.name || null;
+  return {
+    async getGroupMembers(groupId, courseId = null) {
+      return memberships
+        .filter((m) => m.group_id === groupId && (courseId == null || m.course_id === courseId))
+        .map((m) => ({
+          student_id: m.student_id,
+          name: nameOf(m.student_id),
+          group_id: m.group_id,
+          course_id: m.course_id,
+        }));
+    },
+    async getTeammatesByStudent(studentId, courseId = null) {
+      const myGroups = memberships.filter(
+        (m) => m.student_id === studentId && (courseId == null || m.course_id === courseId),
+      );
+      const groupKeys = new Set(myGroups.map((g) => `${g.course_id}:${g.group_id}`));
+      const seen = new Set();
+      const result = [];
+      for (const m of memberships) {
+        if (!groupKeys.has(`${m.course_id}:${m.group_id}`)) continue;
+        if (seen.has(m.student_id)) continue;
+        seen.add(m.student_id);
+        result.push({ student_id: m.student_id, name: nameOf(m.student_id) });
+      }
+      return result;
+    },
+  };
+}
+
+function createMockCourseModel({ courses = [], enrollments = [], students = [], teachers = [], teacherCourses = [] } = {}) {
+  const studentByDbId = (id) => students.find((s) => s.id === id) || null;
+  const studentByUsername = (username) => students.find((s) => s.student_id === username) || null;
+  return {
+    async findCourseByCode(courseCode) {
+      return courses.find((c) => c.course_code === courseCode) || null;
+    },
+    async getClassmatesByStudent(studentUsername, { courseId = null, includeDropped = false } = {}) {
+      let targetCourseIds;
+      if (courseId != null) {
+        targetCourseIds = new Set([courseId]);
+      } else {
+        const self = studentByUsername(studentUsername);
+        if (!self) return [];
+        targetCourseIds = new Set(
+          enrollments
+            .filter((e) => e.student_id === self.id && (e.role || "student") !== "dropped")
+            .map((e) => e.course_id),
+        );
+      }
+      const seen = new Set();
+      const rows = [];
+      for (const e of enrollments) {
+        if (!targetCourseIds.has(e.course_id)) continue;
+        const role = e.role || "student";
+        if (!includeDropped && role === "dropped") continue;
+        const stu = studentByDbId(e.student_id);
+        if (!stu || seen.has(stu.student_id)) continue;
+        seen.add(stu.student_id);
+        rows.push({ student_id: stu.student_id, name: stu.name, role });
+      }
+      return rows;
+    },
+    async getCourseTeachers(courseId) {
+      return teacherCourses
+        .filter((tc) => tc.course_id === courseId)
+        .map((tc) => teachers.find((t) => t.id === tc.teacher_id))
+        .filter(Boolean);
+    },
+    async getCourseTeachersByStudent(studentUsername, courseId = null) {
+      if (courseId != null) return this.getCourseTeachers(courseId);
+      const self = studentByUsername(studentUsername);
+      if (!self) return [];
+      const activeCourseIds = new Set(
+        enrollments
+          .filter((e) => e.student_id === self.id && (e.role || "student") !== "dropped")
+          .map((e) => e.course_id),
+      );
+      const seen = new Set();
+      const rows = [];
+      for (const tc of teacherCourses) {
+        if (!activeCourseIds.has(tc.course_id)) continue;
+        const t = teachers.find((item) => item.id === tc.teacher_id);
+        if (!t || seen.has(t.teacher_id)) continue;
+        seen.add(t.teacher_id);
+        rows.push(t);
+      }
+      return rows;
+    },
+  };
+}
+
+describe("deidentifyText / deidentifyTextWithReport（帳號姓名與學號）", () => {
   it("將文字中的中文姓名與學號匿名化為預設佔位符", () => {
     // Given 一份含有學生姓名與學號的作業內容
     const text = "作業報告\n姓名：王小明\n學號：112502501\n王小明認為這題的解法如下（檔案 112502501_hw1.pdf）。";
@@ -44,7 +142,14 @@ describe("deidentifyText / deidentifyTextWithReport", () => {
       "作業報告\n姓名：[姓名]\n學號：[學號]\n[姓名]認為這題的解法如下（檔案 [學號]_hw1.pdf）。",
     );
     assert.equal(report.masked, true);
-    assert.deepEqual(report.counts, { name: 2, studentId: 2 });
+    assert.deepEqual(report.counts, {
+      name: 2,
+      studentId: 2,
+      email: 0,
+      twPhone: 0,
+      twNationalId: 0,
+      ncuStudentId: 0,
+    });
     assert.equal(deidentifyText(text, identity), report.text);
   });
 
@@ -59,7 +164,7 @@ describe("deidentifyText / deidentifyTextWithReport", () => {
       "信箱含學號：s112502501@cc.ncu.edu.tw",
     ].join("\n");
 
-    // When 執行去識別化
+    // When 執行去識別化（未開啟 email 正則）
     const result = deidentifyText(text, { name: "王小明", student_id: "112502501" });
 
     // Then 各種變體都被匿名化
@@ -147,9 +252,11 @@ describe("deidentifyText / deidentifyTextWithReport", () => {
   });
 
   it("支援自訂佔位符與空文字安全回傳", () => {
-    // Given 自訂佔位符與空值輸入
+    // Given 預設常數與空值輸入
     assert.equal(DEFAULT_PLACEHOLDERS.name, "[姓名]");
     assert.equal(DEFAULT_PLACEHOLDERS.studentId, "[學號]");
+    assert.equal(DEFAULT_PATTERN_OPTIONS.email, false);
+    assert.equal(DEFAULT_SCOPE_OPTIONS.groupMembers, false);
     assert.equal(deidentifyText("", { name: "王小明", studentId: "112502501" }), "");
     assert.equal(deidentifyText(null, { name: "王小明", studentId: "112502501" }), "");
 
@@ -182,27 +289,228 @@ describe("deidentifyText / deidentifyTextWithReport", () => {
   });
 });
 
-describe("resolveAccountIdentity / deidentifyTextForAccount", () => {
-  const mockAuthModel = createMockAuthModel({
-    accounts: [
-      { id: 10, username: "112502501", role: "student" },
-      { id: 11, username: "112502502", role: "student" },
-      { id: 20, username: "prof_lin", role: "teacher" },
-      { id: 30, username: "admin01", role: "admin" },
-    ],
-    students: [
-      { id: 1, name: "王小明", student_id: "112502501" },
-      { id: 2, name: "陳小華", student_id: "112502502" },
-    ],
-    teachers: [{ id: 1, name: "林老師", teacher_id: "prof_lin" }],
-    admins: [{ id: 1, name: "系統管理員", admin_id: "admin01" }],
+describe("可開關的敏感資料正則化搜尋（Email / 台灣手機 / 身分證字號 / 中央大學學號）", () => {
+  it("預設所有正則敏感資料搜尋為關閉，可逐項獨立開啟", () => {
+    // Given 包含四種敏感資料的文字
+    const text = "聯絡：alice@cc.ncu.edu.tw，電話 0912-345-678，身分證 A123456789，學號 114302059";
+
+    // When 未開啟 patterns
+    assert.equal(deidentifyText(text, null), text);
+
+    // When 僅開啟 email
+    assert.equal(
+      deidentifyText(text, null, { patterns: { email: true } }),
+      "聯絡：[信箱]，電話 0912-345-678，身分證 A123456789，學號 114302059",
+    );
+
+    // When 僅開啟 twPhone
+    assert.equal(
+      deidentifyText(text, null, { patterns: { twPhone: true } }),
+      "聯絡：alice@cc.ncu.edu.tw，電話 [手機號碼]，身分證 A123456789，學號 114302059",
+    );
+
+    // When 僅開啟 twNationalId
+    assert.equal(
+      deidentifyText(text, null, { patterns: { twNationalId: true } }),
+      "聯絡：alice@cc.ncu.edu.tw，電話 0912-345-678，身分證 [身分證字號]，學號 114302059",
+    );
+
+    // When 僅開啟 ncuStudentId
+    assert.equal(
+      deidentifyText(text, null, { patterns: { ncuStudentId: true } }),
+      "聯絡：alice@cc.ncu.edu.tw，電話 0912-345-678，身分證 A123456789，學號 [學號]",
+    );
   });
+
+  it("支援 patterns: true 一次開啟所有規則，且 Email 優先於內含學號避免殘留網域", () => {
+    // Given 學生信箱前綴即為本人學號，且同時含手機、身分證與另一位中央大學學號
+    const text =
+      "作者王小明（112502501），信箱 112502501@cc.ncu.edu.tw，手機 +886-912-345-678，身分證 B120863158，夥伴學號 114302059。";
+
+    // When 以本人身分搭配 patterns: true 執行去識別化
+    const report = deidentifyTextWithReport(
+      text,
+      { name: "王小明", studentId: "112502501" },
+      { patterns: true },
+    );
+
+    // Then 整段信箱被替換為 [信箱]，且各類別統計正確
+    assert.equal(
+      report.text,
+      "作者[姓名]（[學號]），信箱 [信箱]，手機 [手機號碼]，身分證 [身分證字號]，夥伴學號 [學號]。",
+    );
+    assert.deepEqual(report.counts, {
+      name: 1,
+      studentId: 1,
+      email: 1,
+      twPhone: 1,
+      twNationalId: 1,
+      ncuStudentId: 1,
+    });
+  });
+
+  it("正確辨識多種台灣手機格式（含 +886 與全形），且不誤傷市話或過長數字", () => {
+    // Given 多種台灣手機寫法與非手機號碼
+    const text = [
+      "a: 0912345678",
+      "b: 0912-345-678",
+      "c: 0912 345 678",
+      "d: ０９１２－３４５－６７８",
+      "e: +886912345678",
+      "f: (+886) 0912-345-678",
+      "g: 886-912-345-678",
+      "市話: 02-2345-6789",
+      "過長: 09123456789",
+    ].join("\n");
+
+    // When 開啟 twPhone
+    const report = deidentifyTextWithReport(text, null, { patterns: { twPhone: true } });
+
+    // Then 7 筆手機號碼皆被匿名化，市話與 11 碼數字不受影響
+    assert.equal(
+      report.text,
+      [
+        "a: [手機號碼]",
+        "b: [手機號碼]",
+        "c: [手機號碼]",
+        "d: [手機號碼]",
+        "e: [手機號碼]",
+        "f: [手機號碼]",
+        "g: [手機號碼]",
+        "市話: 02-2345-6789",
+        "過長: 09123456789",
+      ].join("\n"),
+    );
+    assert.equal(report.counts.twPhone, 7);
+  });
+
+  it("台灣身分證字號預設驗證官方檢查碼，並支援關閉檢查碼驗證與回退其他規則", () => {
+    // Given 合法身分證、檢查碼不符字串、全形身分證，以及 A 接上合法中央大學學號的字串
+    assert.equal(isValidTwNationalId("A123456789"), true);
+    assert.equal(isValidTwNationalId("B120863158"), true);
+    assert.equal(isValidTwNationalId("Ａ１２３４５６７８９"), true);
+    assert.equal(isValidTwNationalId("A123456788"), false);
+
+    const text = "合法 A123456789、全形 Ａ１２３４５６７８９、錯碼 A123456788、代號 A114302059";
+
+    // When 同時開啟 twNationalId（預設驗檢查碼）與 ncuStudentId
+    const strict = deidentifyTextWithReport(text, null, {
+      patterns: { twNationalId: true, ncuStudentId: true },
+    });
+
+    // Then 合法與全形身分證被遮蔽，錯碼保留，A114302059 的中央大學學號仍會被正確遮蔽
+    assert.equal(strict.text, "合法 [身分證字號]、全形 [身分證字號]、錯碼 A123456788、代號 A[學號]");
+    assert.equal(strict.counts.twNationalId, 2);
+    assert.equal(strict.counts.ncuStudentId, 1);
+
+    // When 明確關閉檢查碼驗證（僅比對格式）
+    const relaxed = deidentifyTextWithReport("錯碼 A123456788", null, {
+      patterns: { twNationalId: true },
+      validateTwNationalIdChecksum: false,
+    });
+    assert.equal(relaxed.text, "錯碼 [身分證字號]");
+  });
+
+  it("正確辨識中央大學 9 碼新制與 99 學年度以前舊制學號，並避免誤傷常見整數常數", () => {
+    // Given 中央大學新制（100 學年度起）、舊制（99 學年度以前）與常見非學號數字
+    assert.equal(isValidNcuStudentId("114302059"), true);
+    assert.equal(isValidNcuStudentId("112502501"), true);
+    assert.equal(isValidNcuStudentId("114-302-059"), true);
+    assert.equal(isValidNcuStudentId("１１４３０２０５９"), true);
+    assert.equal(isValidNcuStudentId("995002015"), true);
+    assert.equal(isValidNcuStudentId("995002015", { includeLegacyNcuStudentId: false }), false);
+    assert.equal(isValidNcuStudentId("100000000"), false);
+    assert.equal(isValidNcuStudentId("100000007"), false);
+    assert.equal(isValidNcuStudentId("114302000"), false);
+    assert.equal(isValidNcuStudentId("123456789"), false);
+
+    const text = [
+      "工學院新生 114302059",
+      "資電學院 112 502 501 與 112-502-502",
+      "全形學號 １１４３０２０５９",
+      "檔名 114302059_report.pdf",
+      "舊制校友 995002015",
+      "演算法常數 100000000 與 100000007 與 123456789",
+      "過長數字 2026114302059",
+    ].join("\n");
+
+    // When 開啟 ncuStudentId
+    const report = deidentifyTextWithReport(text, null, { patterns: { ncuStudentId: true } });
+
+    // Then 6 筆中央大學學號全部替換，演算法常數與過長數字維持原樣
+    assert.equal(
+      report.text,
+      [
+        "工學院新生 [學號]",
+        "資電學院 [學號] 與 [學號]",
+        "全形學號 [學號]",
+        "檔名 [學號]_report.pdf",
+        "舊制校友 [學號]",
+        "演算法常數 100000000 與 100000007 與 123456789",
+        "過長數字 2026114302059",
+      ].join("\n"),
+    );
+    assert.equal(report.counts.ncuStudentId, 6);
+  });
+});
+
+describe("resolveAccountIdentity / resolveScopedIdentities / deidentifyTextForAccount", () => {
+  const accounts = [
+    { id: 10, username: "112502501", role: "student" },
+    { id: 11, username: "112502502", role: "student" },
+    { id: 12, username: "112502503", role: "student" },
+    { id: 13, username: "112502504", role: "student" },
+    { id: 14, username: "112502505", role: "student" },
+    { id: 20, username: "prof_lin", role: "teacher" },
+    { id: 30, username: "admin01", role: "admin" },
+  ];
+  const students = [
+    { id: 1, name: "王小明", student_id: "112502501" },
+    { id: 2, name: "陳小華", student_id: "112502502" },
+    { id: 3, name: "林大強", student_id: "112502503" },
+    { id: 4, name: "張退選", student_id: "112502504" },
+    { id: 5, name: "外班同學", student_id: "112502505" },
+  ];
+  const teachers = [{ id: 1, name: "林老師", teacher_id: "prof_lin" }];
+  const admins = [{ id: 1, name: "系統管理員", admin_id: "admin01" }];
+
+  const mockAuthModel = createMockAuthModel({ accounts, students, teachers, admins });
+  const mockGroupModel = createMockGroupModel({
+    students,
+    memberships: [
+      { course_id: 100, group_id: 1, student_id: "112502501" },
+      { course_id: 100, group_id: 1, student_id: "112502502" },
+      { course_id: 100, group_id: 2, student_id: "112502503" },
+    ],
+  });
+  const mockCourseModel = createMockCourseModel({
+    courses: [
+      { id: 100, course_code: "CS101" },
+      { id: 200, course_code: "CS202" },
+    ],
+    students,
+    teachers,
+    teacherCourses: [{ course_id: 100, teacher_id: 1 }],
+    enrollments: [
+      { course_id: 100, student_id: 1, role: "student" },
+      { course_id: 100, student_id: 2, role: "student" },
+      { course_id: 100, student_id: 3, role: "student" },
+      { course_id: 100, student_id: 4, role: "dropped" },
+      { course_id: 200, student_id: 5, role: "student" },
+    ],
+  });
+
+  const injectedModels = {
+    authModel: mockAuthModel,
+    groupModel: mockGroupModel,
+    courseModel: mockCourseModel,
+  };
 
   it("依 username 查詢學生姓名與學號並匿名化文字", async () => {
     // Given 資料庫中存在學生帳號 112502501（王小明）
     const text = "繳交人：王小明（學號 112502501），本題實作如下。";
 
-    // When 呼叫 deidentifyTextForAccount
+    // When 呼叫 deidentifyTextForAccountWithReport
     const report = await deidentifyTextForAccountWithReport(text, "112502501", {
       authModel: mockAuthModel,
     });
@@ -210,7 +518,110 @@ describe("resolveAccountIdentity / deidentifyTextForAccount", () => {
     // Then 查出姓名與學號並完成去識別化
     assert.equal(report.text, "繳交人：[姓名]（學號 [學號]），本題實作如下。");
     assert.equal(report.masked, true);
-    assert.deepEqual(report.counts, { name: 1, studentId: 1 });
+    assert.deepEqual(report.counts, {
+      name: 1,
+      studentId: 1,
+      email: 0,
+      twPhone: 0,
+      twNationalId: 0,
+      ncuStudentId: 0,
+    });
+  });
+
+  it("開啟 scope.groupMembers 時自動納入同組組員，不影響非同組同學", async () => {
+    // Given 小組作業內容提到本人（王小明）、組員（陳小華）與他組同學（林大強）
+    const text = "組長王小明（112502501）與組員陳小華（112502502）參考了林大強的簡報。";
+
+    // When 開啟 groupMembers（不傳 groupId，依帳號與 courseCode 自動查同組組員）
+    const result = await deidentifyTextForAccount(text, "112502501", {
+      ...injectedModels,
+      courseCode: "CS101",
+      scope: { groupMembers: true },
+    });
+
+    // Then 本人與組員皆被匿名化，非同組的林大強仍維持原樣
+    assert.equal(result, "組長[姓名]（[學號]）與組員[姓名]（[學號]）參考了林大強的簡報。");
+  });
+
+  it("支援明確指定 groupId 查詢該小組成員", async () => {
+    // Given 指定 groupId = 1 查詢組員名單
+    const identities = await resolveScopedIdentities("112502501", {
+      ...injectedModels,
+      groupId: 1,
+      scope: { groupMembers: true },
+    });
+
+    // Then 名單包含王小明與陳小華，且已去重
+    assert.deepEqual(
+      identities.map((i) => ({ studentId: i.studentId, name: i.name })),
+      [
+        { studentId: "112502501", name: "王小明" },
+        { studentId: "112502502", name: "陳小華" },
+      ],
+    );
+  });
+
+  it("開啟 scope.classmates 時納入同課程修課同學，並可控制是否含已退選學生與授課教師", async () => {
+    // Given 文本提到本人、組員、同班同學、已退選同學、外班同學與授課教師
+    const text = "王小明、陳小華、林大強、張退選、外班同學、林老師";
+
+    // When 開啟 classmates（預設不含已退選與教師，未傳 courseCode 則自動查所屬課程）
+    const activeOnly = await deidentifyTextForAccount(text, "112502501", {
+      ...injectedModels,
+      scope: { classmates: true },
+    });
+    assert.equal(activeOnly, "[姓名]、[姓名]、[姓名]、張退選、外班同學、林老師");
+
+    // When 同時開啟 classmates、includeDropped 與 teachers
+    const withAll = await deidentifyTextForAccount(text, "112502501", {
+      ...injectedModels,
+      courseCode: "CS101",
+      scope: { classmates: true, includeDropped: true, teachers: true },
+    });
+    assert.equal(withAll, "[姓名]、[姓名]、[姓名]、[姓名]、外班同學、[姓名]");
+  });
+
+  it("可同時結合組員／同學範圍與敏感資料正則搜尋一次完成去識別化", async () => {
+    // Given 小組報告含組員姓名學號、外部同學中央大學學號、信箱、手機與身分證
+    const text =
+      "組員：王小明、陳小華（112502502），聯絡陳小華 test@g.ncu.edu.tw / 0987-654-321，身分證 A123456789，受訪者學號 114302059。";
+
+    // When 同時啟用 groupMembers 與 patterns: true
+    const report = await deidentifyTextForAccountWithReport(text, "112502501", {
+      ...injectedModels,
+      courseId: 100,
+      scope: { groupMembers: true },
+      patterns: true,
+    });
+
+    // Then 所有個資皆被正確匿名化
+    assert.equal(
+      report.text,
+      "組員：[姓名]、[姓名]（[學號]），聯絡[姓名] [信箱] / [手機號碼]，身分證 [身分證字號]，受訪者學號 [學號]。",
+    );
+    assert.deepEqual(report.counts, {
+      name: 3,
+      studentId: 1,
+      email: 1,
+      twPhone: 1,
+      twNationalId: 1,
+      ncuStudentId: 1,
+    });
+  });
+
+  it("指定不存在的 courseCode 查詢範圍時明確拋出錯誤", async () => {
+    // Given 不存在的課程代碼
+    // When 開啟同學範圍查詢
+    // Then 拋出明確錯誤而非靜默略過
+    await assert.rejects(
+      () =>
+        deidentifyTextForAccount("王小明", "112502501", {
+          ...injectedModels,
+          courseCode: "NO_SUCH_COURSE",
+          scope: { classmates: true },
+        }),
+      /找不到對應課程/,
+    );
   });
 
   it("支援依 accounts.id（數字或物件）查詢教師與管理員帳號", async () => {
@@ -225,26 +636,14 @@ describe("resolveAccountIdentity / deidentifyTextForAccount", () => {
     });
 
     // When 依物件 { accountId } 去識別化
-    const result = await deidentifyTextForAccount("由林老師 (prof_lin) 整理，管理員：系統管理員", [
-      { accountId: 20 },
-      { username: "admin01" },
-    ], { authModel: mockAuthModel });
+    const result = await deidentifyTextForAccount(
+      "由林老師 (prof_lin) 整理，管理員：系統管理員",
+      [{ accountId: 20 }, { username: "admin01" }],
+      { authModel: mockAuthModel },
+    );
 
     // Then 教師與管理員資訊皆完成去識別化
     assert.equal(result, "由[姓名] ([學號]) 整理，管理員：[姓名]");
-  });
-
-  it("支援一次傳入多個帳號（例如小組作業成員）進行去識別化", async () => {
-    // Given 小組作業含兩位組員的姓名與學號
-    const text = "組員一：王小明 112502501；組員二：陳小華 112502502";
-
-    // When 傳入帳號陣列
-    const result = await deidentifyTextForAccount(text, ["112502501", "112502502"], {
-      authModel: mockAuthModel,
-    });
-
-    // Then 所有組員的姓名與學號皆被匿名化
-    assert.equal(result, "組員一：[姓名] [學號]；組員二：[姓名] [學號]");
   });
 
   it("傳入物件已含姓名與學號時不需額外查詢資料庫", async () => {
@@ -270,18 +669,9 @@ describe("resolveAccountIdentity / deidentifyTextForAccount", () => {
     // Given 空的帳號識別參數
     // When 呼叫 deidentifyTextForAccount
     // Then 拋出錯誤，避免靜默放行未去識別化的資料
-    await assert.rejects(
-      () => deidentifyTextForAccount("王小明", ""),
-      /缺少帳號識別資訊/,
-    );
-    await assert.rejects(
-      () => deidentifyTextForAccount("王小明", null),
-      /缺少帳號識別資訊/,
-    );
-    await assert.rejects(
-      () => deidentifyTextForAccount("王小明", []),
-      /缺少帳號識別資訊/,
-    );
+    await assert.rejects(() => deidentifyTextForAccount("王小明", ""), /缺少帳號識別資訊/);
+    await assert.rejects(() => deidentifyTextForAccount("王小明", null), /缺少帳號識別資訊/);
+    await assert.rejects(() => deidentifyTextForAccount("王小明", []), /缺少帳號識別資訊/);
   });
 
   it("查無對應帳號時預設拋出錯誤；明確開啟 allowMissingAccount 時仍遮蔽傳入識別字", async () => {

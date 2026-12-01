@@ -24,7 +24,7 @@
 | `middlewares/upload.js` | `upload`（一般檔案，≤50MB，副檔名白名單）、`uploadAvatar`（頭貼，≤2MB）、`uploadPdf`（討論區/AI 測驗，≤10MB，僅 PDF）、`uploadSpreadsheet`（[auth](auth.md) 帳號批次匯入與[學生名冊](student-list.md)同步共用，≤5MB，僅 `.xlsx`，存記憶體） |
 | `middlewares/courseRole.js` | `courseRole`：依請求所屬課程把該課助教的 `req.user.role` 換成 `ta`，見 [auth 模組](auth.md#課程層級助教--backendsrcmiddlewarescourserolejs) |
 | `middlewares/errorHandler.js` | `errorHandler`，統一過濾內部錯誤訊息（multer 錯誤轉 400，其餘 5xx 回通用訊息） |
-| `utils/deidentify.js` | 送往外部 AI 前的獨立文字去識別化工具：`deidentifyText`、`deidentifyTextWithReport`、`resolveAccountIdentity`、`deidentifyTextForAccount`、`deidentifyTextForAccountWithReport`（將對應帳號之姓名與學號匿名化為 `[姓名]`、`[學號]`） |
+| `utils/deidentify.js` | 送往外部 AI 前的獨立文字去識別化工具：`deidentifyText`、`deidentifyTextWithReport`、`resolveAccountIdentity`、`resolveScopedIdentities`、`deidentifyTextForAccount`、`deidentifyTextForAccountWithReport`、`isValidTwNationalId`、`isValidNcuStudentId`（支援本人／同組組員／同課程同學／授課教師搜尋範圍，以及可開關的 Email、台灣手機、身分證字號與中央大學學號正則去識別化） |
 | `utils/ensureSchema.js` | `MIGRATIONS` 陣列（啟動時補欄位清單）、`ensureSchema()` |
 | `config/db.js` | `pool`（mysql2 連線池，`connectionLimit: 10`） |
 

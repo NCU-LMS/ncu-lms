@@ -87,7 +87,7 @@
 
 ### Model — `backend/src/models/groupModel.js`
 
-處理小組、成員、招募設定、加入申請四張表的 SQL，被上面的 Service 呼叫（細節見程式碼，函式對應 Service 要做的事，例如 `getCourseIdByCode`、`createGroup`、`leaveGroup`、`getStudentCreationEnabled` 等）。
+處理小組、成員、招募設定、加入申請四張表的 SQL，被上面的 Service 呼叫（細節見程式碼，函式對應 Service 要做的事，例如 `getCourseIdByCode`、`createGroup`、`leaveGroup`、`getStudentCreationEnabled` 等）；另提供 `getGroupMembers`、`getTeammatesByStudent` 供 [shared](shared.md) 去識別化工具查詢同組組員名單。
 
 ## API
 

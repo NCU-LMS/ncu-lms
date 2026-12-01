@@ -50,6 +50,57 @@ export const CourseModel = {
     );
     return rows;
   },
+
+  async getClassmatesByStudent(studentUsername, { courseId = null, includeDropped = false } = {}, conn = pool) {
+    const roleClause = includeDropped ? "" : "AND COALESCE(e_peer.role, 'student') != 'dropped'";
+    if (courseId != null) {
+      const [rows] = await conn.execute(
+        `SELECT DISTINCT s.student_id, s.name, COALESCE(e_peer.role, 'student') AS role
+         FROM enrollments e_peer
+         JOIN students s ON s.id = e_peer.student_id
+         WHERE e_peer.course_id = ? ${roleClause}
+         ORDER BY s.student_id ASC`,
+        [courseId],
+      );
+      return rows;
+    }
+    const [rows] = await conn.execute(
+      `SELECT DISTINCT s_peer.student_id, s_peer.name, COALESCE(e_peer.role, 'student') AS role
+       FROM students s_self
+       JOIN enrollments e_self
+         ON e_self.student_id = s_self.id
+        AND COALESCE(e_self.role, 'student') != 'dropped'
+       JOIN enrollments e_peer
+         ON e_peer.course_id = e_self.course_id
+       JOIN students s_peer
+         ON s_peer.id = e_peer.student_id
+       WHERE s_self.student_id = ? ${roleClause}
+       ORDER BY s_peer.student_id ASC`,
+      [studentUsername],
+    );
+    return rows;
+  },
+
+  async getCourseTeachersByStudent(studentUsername, courseId = null, conn = pool) {
+    if (courseId != null) {
+      return CourseModel.getCourseTeachers(courseId, conn);
+    }
+    const [rows] = await conn.execute(
+      `SELECT DISTINCT t.id, t.name, t.teacher_id
+       FROM students s_self
+       JOIN enrollments e_self
+         ON e_self.student_id = s_self.id
+        AND COALESCE(e_self.role, 'student') != 'dropped'
+       JOIN teacher_courses tc
+         ON tc.course_id = e_self.course_id
+       JOIN teachers t
+         ON t.id = tc.teacher_id
+       WHERE s_self.student_id = ?
+       ORDER BY t.id ASC`,
+      [studentUsername],
+    );
+    return rows;
+  },
   
   // 取得該課程的選課名單（含已退選，資料一律保留）
   async getCourseStudents(courseId, conn = pool){

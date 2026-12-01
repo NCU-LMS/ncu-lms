@@ -2,23 +2,90 @@
  * 上傳給外部 AI 前的文字去識別化工具
  *
  * 提供兩種獨立呼叫介面：
- * 1. deidentifyText / deidentifyTextWithReport：純函式，直接傳入文字與帳號身分資料（姓名、學號）
+ * 1. deidentifyText / deidentifyTextWithReport：純函式，直接傳入文字與帳號身分資料（姓名、學號），
+ *    並可選擇開啟敏感資料正則搜尋（Email、台灣手機號碼、台灣身分證字號、中央大學學號）
  * 2. deidentifyTextForAccount / deidentifyTextForAccountWithReport：依帳號識別（username / accountId）
- *    透過 AuthModel 查詢對應姓名與學號後執行去識別化
+ *    查詢對應姓名與學號後執行去識別化，可選擴充搜尋範圍至同組組員、同課程同學與授課教師
  */
 
 export const DEFAULT_PLACEHOLDERS = Object.freeze({
   name: "[姓名]",
   studentId: "[學號]",
+  email: "[信箱]",
+  twPhone: "[手機號碼]",
+  twNationalId: "[身分證字號]",
+  ncuStudentId: "[學號]",
+});
+
+export const DEFAULT_PATTERN_OPTIONS = Object.freeze({
+  email: false,
+  twPhone: false,
+  twNationalId: false,
+  ncuStudentId: false,
+});
+
+export const DEFAULT_SCOPE_OPTIONS = Object.freeze({
+  groupMembers: false,
+  classmates: false,
+  teachers: false,
+  includeDropped: false,
 });
 
 const DEFAULT_MIN_NAME_LENGTH = 2;
 const DEFAULT_MIN_STUDENT_ID_LENGTH = 2;
+const DEFAULT_NCU_MIN_YEAR = 100;
+const DEFAULT_NCU_MAX_YEAR = 120;
+const DEFAULT_NCU_LEGACY_MIN_YEAR = 85;
+const DEFAULT_NCU_LEGACY_MAX_YEAR = 99;
+
 const HORIZONTAL_SPACE = "[ \\t\\u00A0\\u3000]";
+const DIGIT_CHAR = "[0-9０-９]";
+const PHONE_SEP = "[- \\t\\u00A0\\u3000－]?";
+const NCU_SEP = "[- \\t\\u00A0\\u3000－]?";
+
 const ASCII_ALNUM_BOUNDARY_BEFORE = "(?<![A-Za-z0-9Ａ-Ｚａ-ｚ０-９])";
 const ASCII_ALNUM_BOUNDARY_AFTER = "(?![A-Za-z0-9Ａ-Ｚａ-ｚ０-９])";
 const DIGIT_BOUNDARY_BEFORE = "(?<![0-9０-９])";
 const DIGIT_BOUNDARY_AFTER = "(?![0-9０-９])";
+
+const EMAIL_PATTERN =
+  "(?<![A-Za-z0-9._%+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}[@＠](?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,24}(?![A-Za-z0-9-])";
+
+const TW_PHONE_LOCAL_PATTERN =
+  `[0０][9９]${DIGIT_CHAR}{2}${PHONE_SEP}${DIGIT_CHAR}{3}${PHONE_SEP}${DIGIT_CHAR}{3}`;
+const TW_PHONE_INTL_PATTERN =
+  `(?:\\([+＋]?[8８][8８][6６]\\)|[+＋][8８][8８][6６]|[8８][8８][6６][- \\t\\u00A0\\u3000－])${PHONE_SEP}(?:[0０]${PHONE_SEP})?[9９]${DIGIT_CHAR}{2}${PHONE_SEP}${DIGIT_CHAR}{3}${PHONE_SEP}${DIGIT_CHAR}{3}`;
+const TW_PHONE_PATTERN =
+  `${DIGIT_BOUNDARY_BEFORE}(?:${TW_PHONE_INTL_PATTERN}|${TW_PHONE_LOCAL_PATTERN})${DIGIT_BOUNDARY_AFTER}`;
+
+const TW_NATIONAL_ID_PATTERN =
+  `${ASCII_ALNUM_BOUNDARY_BEFORE}[A-Za-zＡ-Ｚａ-ｚ][1289１２８９]${DIGIT_CHAR}{8}${ASCII_ALNUM_BOUNDARY_AFTER}`;
+
+const NCU_MODERN_PATTERN =
+  `[1１]${DIGIT_CHAR}{2}${NCU_SEP}[1-9１-９]${DIGIT_CHAR}{2}${NCU_SEP}${DIGIT_CHAR}{3}`;
+const NCU_LEGACY_PATTERN =
+  `(?:[8８][5-9５-９]|[9９]${DIGIT_CHAR})${NCU_SEP}[1-9１-９]${DIGIT_CHAR}{3}${NCU_SEP}${DIGIT_CHAR}{3}`;
+const NCU_STUDENT_ID_PATTERN =
+  `${DIGIT_BOUNDARY_BEFORE}(?:${NCU_MODERN_PATTERN}|${NCU_LEGACY_PATTERN})${DIGIT_BOUNDARY_AFTER}`;
+
+const TW_ID_LETTER_CODE = Object.freeze({
+  A: 10, B: 11, C: 12, D: 13, E: 14, F: 15, G: 16, H: 17,
+  I: 34, J: 18, K: 19, L: 20, M: 21, N: 22, O: 35, P: 23,
+  Q: 24, R: 25, S: 26, T: 27, U: 28, V: 29, W: 32, X: 30,
+  Y: 31, Z: 33,
+});
+const TW_ID_DIGIT_WEIGHTS = Object.freeze([8, 7, 6, 5, 4, 3, 2, 1, 1]);
+
+function createEmptyCounts() {
+  return {
+    name: 0,
+    studentId: 0,
+    email: 0,
+    twPhone: 0,
+    twNationalId: 0,
+    ncuStudentId: 0,
+  };
+}
 
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -41,7 +108,7 @@ function isCjkChar(ch) {
 }
 
 /**
- * 將全形英數與全形空白轉為半形，供建立比對規則使用（不改動原文非命中區域）
+ * 將全形英數與全形空白轉為半形，供建立比對規則與格式檢核使用（不改動原文非命中區域）
  */
 function toHalfwidthAlnumAndSpace(str) {
   let result = "";
@@ -78,6 +145,61 @@ function toFullwidthAwareCharPattern(ch) {
     return `[${lower}${upper}${fwLower}${fwUpper}]`;
   }
   return escapeRegExp(ch);
+}
+
+/**
+ * 檢核台灣國民身分證字號（及新式外來人口統一證號）格式與官方檢查碼
+ */
+export function isValidTwNationalId(value) {
+  if (typeof value !== "string") return false;
+  const normalized = toHalfwidthAlnumAndSpace(value).trim().toUpperCase();
+  if (!/^[A-Z][1289]\d{8}$/.test(normalized)) return false;
+
+  const letterCode = TW_ID_LETTER_CODE[normalized[0]];
+  if (!letterCode) return false;
+
+  let sum = Math.floor(letterCode / 10) * 1 + (letterCode % 10) * 9;
+  for (let i = 0; i < TW_ID_DIGIT_WEIGHTS.length; i++) {
+    sum += Number(normalized[i + 1]) * TW_ID_DIGIT_WEIGHTS[i];
+  }
+  return sum % 10 === 0;
+}
+
+/**
+ * 檢核國立中央大學 9 碼學號結構：
+ * - 100 學年度起（新制）：入學民國年（3 碼，預設 100-120）＋ 學院（1-9）＋ 學制（0-9）＋ 系所（0-9）＋ 流水號（非 000）
+ * - 99 學年度以前（舊制，可由 includeLegacyNcuStudentId 控制）：入學民國年（2 碼，85-99）＋ 系所代碼（4 碼，首碼 1-9）＋ 流水號（非 000）
+ */
+export function isValidNcuStudentId(value, options = {}) {
+  if (typeof value !== "string" && typeof value !== "number") return false;
+  const digits = toHalfwidthAlnumAndSpace(String(value)).replace(/[- \t\u00A0\u3000－]/g, "");
+  if (!/^\d{9}$/.test(digits)) return false;
+
+  const serial = digits.slice(6, 9);
+  if (serial === "000") return false;
+
+  const minModernYear = options.ncuMinYear ?? DEFAULT_NCU_MIN_YEAR;
+  const maxModernYear = options.ncuMaxYear ?? DEFAULT_NCU_MAX_YEAR;
+  const modernYear = Number(digits.slice(0, 3));
+  const collegeCode = Number(digits[3]);
+  if (modernYear >= minModernYear && modernYear <= maxModernYear && collegeCode >= 1 && collegeCode <= 9) {
+    return true;
+  }
+
+  if (options.includeLegacyNcuStudentId !== false) {
+    const legacyYear = Number(digits.slice(0, 2));
+    const legacyDeptHead = Number(digits[2]);
+    if (
+      legacyYear >= DEFAULT_NCU_LEGACY_MIN_YEAR &&
+      legacyYear <= DEFAULT_NCU_LEGACY_MAX_YEAR &&
+      legacyDeptHead >= 1 &&
+      legacyDeptHead <= 9
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -158,15 +280,56 @@ function normalizeIdentityList(identityOrList) {
   return list.filter((item) => item && typeof item === "object");
 }
 
-function buildRules(identities, options = {}) {
-  const placeholders = {
-    name: options.placeholders?.name ?? DEFAULT_PLACEHOLDERS.name,
-    studentId: options.placeholders?.studentId ?? DEFAULT_PLACEHOLDERS.studentId,
+function normalizePatternOptions(patterns) {
+  if (patterns === true) {
+    return {
+      email: true,
+      twPhone: true,
+      twNationalId: true,
+      ncuStudentId: true,
+    };
+  }
+  if (!patterns || typeof patterns !== "object") {
+    return { ...DEFAULT_PATTERN_OPTIONS };
+  }
+  return {
+    email: Boolean(patterns.email),
+    twPhone: Boolean(patterns.twPhone),
+    twNationalId: Boolean(patterns.twNationalId),
+    ncuStudentId: Boolean(patterns.ncuStudentId),
   };
+}
+
+function normalizeScopeOptions(scope) {
+  if (!scope || typeof scope !== "object") {
+    return { ...DEFAULT_SCOPE_OPTIONS };
+  }
+  return {
+    groupMembers: Boolean(scope.groupMembers),
+    classmates: Boolean(scope.classmates),
+    teachers: Boolean(scope.teachers),
+    includeDropped: Boolean(scope.includeDropped),
+  };
+}
+
+function resolvePlaceholders(customPlaceholders = {}) {
+  return {
+    name: customPlaceholders?.name ?? DEFAULT_PLACEHOLDERS.name,
+    studentId: customPlaceholders?.studentId ?? DEFAULT_PLACEHOLDERS.studentId,
+    email: customPlaceholders?.email ?? DEFAULT_PLACEHOLDERS.email,
+    twPhone: customPlaceholders?.twPhone ?? DEFAULT_PLACEHOLDERS.twPhone,
+    twNationalId: customPlaceholders?.twNationalId ?? DEFAULT_PLACEHOLDERS.twNationalId,
+    ncuStudentId: customPlaceholders?.ncuStudentId ?? DEFAULT_PLACEHOLDERS.ncuStudentId,
+  };
+}
+
+function buildRules(identities, options = {}) {
+  const placeholders = resolvePlaceholders(options.placeholders);
+  const patternFlags = normalizePatternOptions(options.patterns);
   const minNameLength = options.minNameLength ?? DEFAULT_MIN_NAME_LENGTH;
   const minStudentIdLength = options.minStudentIdLength ?? DEFAULT_MIN_STUDENT_ID_LENGTH;
 
-  const rawRules = [];
+  const accountRules = [];
   const seen = new Set();
 
   for (const identity of identities) {
@@ -177,7 +340,7 @@ function buildRules(identities, options = {}) {
       const key = `studentId:${built.pattern}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      rawRules.push({
+      accountRules.push({
         type: "studentId",
         rawLength: built.raw.length,
         pattern: built.pattern,
@@ -190,7 +353,7 @@ function buildRules(identities, options = {}) {
       const key = `name:${builtName.pattern}`;
       if (!seen.has(key)) {
         seen.add(key);
-        rawRules.push({
+        accountRules.push({
           type: "name",
           rawLength: builtName.raw.length,
           pattern: builtName.pattern,
@@ -200,30 +363,98 @@ function buildRules(identities, options = {}) {
     }
   }
 
-  // 長字串優先比對，避免較短規則截斷較長規則；同長度時學號優先於姓名
-  rawRules.sort((a, b) => {
+  // 帳號名單規則依長字串優先比對，避免較短規則截斷較長規則；同長度時學號優先於姓名
+  accountRules.sort((a, b) => {
     if (b.rawLength !== a.rawLength) return b.rawLength - a.rawLength;
     if (a.type === b.type) return 0;
     return a.type === "studentId" ? -1 : 1;
   });
 
-  return rawRules;
+  const finalRules = [];
+
+  // 開啟 Email 偵測時排在最前，避免 112502501@cc.ncu.edu.tw 被學號規則先切開而殘留網域
+  if (patternFlags.email) {
+    finalRules.push({
+      type: "email",
+      pattern: EMAIL_PATTERN,
+      placeholder: placeholders.email,
+    });
+  }
+
+  finalRules.push(...accountRules);
+
+  if (patternFlags.twPhone) {
+    finalRules.push({
+      type: "twPhone",
+      pattern: TW_PHONE_PATTERN,
+      placeholder: placeholders.twPhone,
+    });
+  }
+
+  if (patternFlags.twNationalId) {
+    const checkChecksum = options.validateTwNationalIdChecksum !== false;
+    finalRules.push({
+      type: "twNationalId",
+      pattern: TW_NATIONAL_ID_PATTERN,
+      placeholder: placeholders.twNationalId,
+      validate: checkChecksum ? (matched) => isValidTwNationalId(matched) : null,
+    });
+  }
+
+  if (patternFlags.ncuStudentId) {
+    finalRules.push({
+      type: "ncuStudentId",
+      pattern: NCU_STUDENT_ID_PATTERN,
+      placeholder: placeholders.ncuStudentId,
+      validate: (matched) => isValidNcuStudentId(matched, options),
+    });
+  }
+
+  return finalRules;
+}
+
+function applyRules(text, rules, counts) {
+  if (!text || rules.length === 0) return text;
+  const combined = new RegExp(rules.map((r) => `(${r.pattern})`).join("|"), "g");
+
+  return text.replace(combined, (...args) => {
+    const matched = args[0];
+    for (let i = 0; i < rules.length; i++) {
+      if (args[i + 1] !== undefined) {
+        const rule = rules[i];
+        if (rule.validate && !rule.validate(matched)) {
+          // 驗證未通過（例如疑似身分證字號檢查碼不符）時，改用其餘規則重跑該片段，
+          // 避免意外吞掉內含的中央大學學號或帳號資訊
+          const fallbackRules = rules.filter((candidate) => candidate !== rule);
+          return applyRules(matched, fallbackRules, counts);
+        }
+        counts[rule.type] += 1;
+        return rule.placeholder;
+      }
+    }
+    return matched;
+  });
 }
 
 /**
- * 純函式：將文字中對應到的姓名與學號匿名化，並回傳不含原始個資的統計報告
+ * 純函式：將文字中對應到的姓名、學號及可選敏感資料匿名化，並回傳不含原始個資的統計報告
  *
  * @param {string|null|undefined} text 待去識別化的文字內容
- * @param {object|object[]} identity 帳號身分（{ name, studentId, student_id, username }）或陣列
+ * @param {object|object[]|null} identity 帳號身分（{ name, studentId, student_id, username }）或陣列；僅使用正則規則時可傳 null
  * @param {object} [options]
- * @param {{ name?: string, studentId?: string }} [options.placeholders] 自訂替換佔位符
+ * @param {{ name?: string, studentId?: string, email?: string, twPhone?: string, twNationalId?: string, ncuStudentId?: string }} [options.placeholders] 自訂替換佔位符
+ * @param {boolean|{ email?: boolean, twPhone?: boolean, twNationalId?: boolean, ncuStudentId?: boolean }} [options.patterns] 可開關的敏感資料正則搜尋
+ * @param {boolean} [options.validateTwNationalIdChecksum=true] 身分證字號是否驗證官方檢查碼
+ * @param {boolean} [options.includeLegacyNcuStudentId=true] 中央大學學號是否包含 99 學年度以前舊制
+ * @param {number} [options.ncuMinYear=100] 中央大學新制學號最小入學民國年
+ * @param {number} [options.ncuMaxYear=120] 中央大學新制學號最大入學民國年
  * @param {number} [options.minNameLength=2] 姓名最小比對長度
  * @param {number} [options.minStudentIdLength=2] 學號最小比對長度
- * @returns {{ text: string, masked: boolean, counts: { name: number, studentId: number } }}
+ * @returns {{ text: string, masked: boolean, counts: { name: number, studentId: number, email: number, twPhone: number, twNationalId: number, ncuStudentId: number } }}
  */
 export function deidentifyTextWithReport(text, identity, options = {}) {
   if (text == null || text === "") {
-    return { text: "", masked: false, counts: { name: 0, studentId: 0 } };
+    return { text: "", masked: false, counts: createEmptyCounts() };
   }
   if (typeof text !== "string") {
     throw new TypeError("待去識別化的內容必須為字串");
@@ -231,36 +462,26 @@ export function deidentifyTextWithReport(text, identity, options = {}) {
 
   const identities = normalizeIdentityList(identity);
   const rules = buildRules(identities, options);
+  const counts = createEmptyCounts();
   if (rules.length === 0) {
-    return { text, masked: false, counts: { name: 0, studentId: 0 } };
+    return { text, masked: false, counts };
   }
 
-  // 單次掃描替換，確保已插入的佔位符不會被後續規則重複替換
-  const combined = new RegExp(rules.map((r) => `(${r.pattern})`).join("|"), "g");
-  const counts = { name: 0, studentId: 0 };
-
-  const anonymized = text.replace(combined, (...args) => {
-    for (let i = 0; i < rules.length; i++) {
-      if (args[i + 1] !== undefined) {
-        counts[rules[i].type] += 1;
-        return rules[i].placeholder;
-      }
-    }
-    return args[0];
-  });
+  const anonymized = applyRules(text, rules, counts);
+  const totalReplaced = Object.values(counts).reduce((sum, n) => sum + n, 0);
 
   return {
     text: anonymized,
-    masked: counts.name + counts.studentId > 0,
+    masked: totalReplaced > 0,
     counts,
   };
 }
 
 /**
- * 純函式：將文字中對應到的姓名與學號匿名化，直接回傳去識別化後的字串
+ * 純函式：將文字中對應到的姓名、學號及可選敏感資料匿名化，直接回傳去識別化後的字串
  *
  * @param {string|null|undefined} text 待去識別化的文字內容
- * @param {object|object[]} identity 帳號身分（{ name, studentId, student_id, username }）或陣列
+ * @param {object|object[]|null} identity 帳號身分（{ name, studentId, student_id, username }）或陣列
  * @param {object} [options]
  * @returns {string}
  */
@@ -315,9 +536,19 @@ function extractIdentifierInfo(accountIdentifier) {
 }
 
 async function getDefaultAuthModel() {
-  // 延遲載入 AuthModel，避免純函式呼叫或單元測試在未連資料庫時就觸發連線池建立
+  // 延遲載入 Model，避免純函式呼叫或單元測試在未連資料庫時觸發連線池建立
   const mod = await import("../models/authModel.js");
   return mod.AuthModel;
+}
+
+async function getDefaultGroupModel() {
+  const mod = await import("../models/groupModel.js");
+  return mod.GroupModel;
+}
+
+async function getDefaultCourseModel() {
+  const mod = await import("../models/courseModel.js");
+  return mod.CourseModel;
 }
 
 async function fetchProfileByRole(authModel, role, username) {
@@ -328,6 +559,37 @@ async function fetchProfileByRole(authModel, role, username) {
     return (await authModel.getAdminById(username)) || null;
   }
   return (await authModel.getStudentById(username)) || null;
+}
+
+function deduplicateIdentities(identities) {
+  const deduped = [];
+  const seen = new Set();
+  for (const item of identities) {
+    if (!item || typeof item !== "object") continue;
+    const idKey = String(item.studentId ?? item.student_id ?? item.username ?? "").trim().toLowerCase();
+    const nameKey = String(item.name ?? "").trim();
+    if (!idKey && !nameKey) continue;
+    const key = `${idKey}\u0000${nameKey}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(item);
+  }
+  return deduped;
+}
+
+async function resolveCourseIdOption(options = {}) {
+  const explicitId = parsePositiveInt(options.courseId);
+  if (explicitId != null) return explicitId;
+
+  const rawCode = typeof options.courseCode === "string" ? options.courseCode.trim() : "";
+  if (!rawCode) return null;
+
+  const courseModel = options.courseModel || (await getDefaultCourseModel());
+  const course = await courseModel.findCourseByCode(rawCode);
+  if (!course?.id) {
+    throw new Error("找不到對應課程，無法查詢去識別化名單");
+  }
+  return Number(course.id);
 }
 
 /**
@@ -398,21 +660,26 @@ export async function resolveAccountIdentity(accountIdentifier, options = {}) {
 }
 
 /**
- * 依單一或多個帳號識別資訊查詢對應姓名與學號，對文字進行去識別化並回傳統計報告
+ * 依帳號與搜尋範圍設定（本人、同組組員、同課程同學、授課教師）查詢完整待匿名化身分清單
  *
- * @param {string|null|undefined} text 待去識別化的文字內容
  * @param {string|number|object|Array<string|number|object>} accountIdentifier 帳號識別資訊或陣列
  * @param {object} [options]
- * @param {boolean} [options.allowMissingAccount=false] 找不到帳號時是否允許僅依傳入識別字進行遮蔽而非拋錯
- * @returns {Promise<{ text: string, masked: boolean, counts: { name: number, studentId: number } }>}
+ * @param {{ groupMembers?: boolean, classmates?: boolean, teachers?: boolean, includeDropped?: boolean }} [options.scope] 搜尋範圍開關
+ * @param {number} [options.courseId] 指定課程 ID（courses.id）
+ * @param {string} [options.courseCode] 指定課程代碼（courses.course_code）
+ * @param {number} [options.groupId] 指定小組 ID（course_groups.id）
+ * @param {boolean} [options.allowMissingAccount=false] 找不到帳號時是否允許回退僅遮蔽傳入識別字
+ * @param {object} [options.authModel] 供測試注入的 AuthModel
+ * @param {object} [options.groupModel] 供測試注入的 GroupModel
+ * @param {object} [options.courseModel] 供測試注入的 CourseModel
+ * @returns {Promise<Array<{ username: string|null, studentId: string|null, name: string|null, role?: string|null }>>}
  */
-export async function deidentifyTextForAccountWithReport(text, accountIdentifier, options = {}) {
+export async function resolveScopedIdentities(accountIdentifier, options = {}) {
   const identifiers = Array.isArray(accountIdentifier) ? accountIdentifier : [accountIdentifier];
   if (identifiers.length === 0) {
     throw new Error("缺少帳號識別資訊，無法執行去識別化");
   }
 
-  // 先驗證所有識別參數格式，避免空白文字掩蓋呼叫端傳參錯誤
   const parsedList = identifiers.map((item) => {
     const parsed = extractIdentifierInfo(item);
     if (!parsed) {
@@ -421,35 +688,163 @@ export async function deidentifyTextForAccountWithReport(text, accountIdentifier
     return { raw: item, parsed };
   });
 
-  if (text == null || text === "") {
-    return { text: "", masked: false, counts: { name: 0, studentId: 0 } };
-  }
-  if (typeof text !== "string") {
-    throw new TypeError("待去識別化的內容必須為字串");
-  }
-
-  const resolvedIdentities = [];
+  const baseIdentities = [];
   for (const { raw, parsed } of parsedList) {
     const identity = await resolveAccountIdentity(raw, options);
     if (!identity) {
       if (!options.allowMissingAccount) {
         throw new Error("找不到對應帳號，無法執行去識別化");
       }
-      resolvedIdentities.push({
+      baseIdentities.push({
         username: parsed.username,
         studentId: parsed.studentId ?? parsed.username,
         name: parsed.name,
       });
       continue;
     }
-    resolvedIdentities.push(identity);
+    baseIdentities.push(identity);
   }
 
+  const scope = normalizeScopeOptions(options.scope);
+  if (!scope.groupMembers && !scope.classmates && !scope.teachers) {
+    return deduplicateIdentities(baseIdentities);
+  }
+
+  const resolvedCourseId = await resolveCourseIdOption(options);
+  const resolvedGroupId = parsePositiveInt(options.groupId);
+  const expanded = [...baseIdentities];
+  const usernames = [
+    ...new Set(
+      baseIdentities
+        .map((item) => String(item.studentId ?? item.username ?? "").trim())
+        .filter(Boolean),
+    ),
+  ];
+
+  if (scope.groupMembers) {
+    const groupModel = options.groupModel || (await getDefaultGroupModel());
+    if (resolvedGroupId != null) {
+      const members = await groupModel.getGroupMembers(resolvedGroupId, resolvedCourseId);
+      for (const m of members || []) {
+        expanded.push({
+          username: m.student_id,
+          studentId: m.student_id,
+          name: m.name || null,
+          role: "student",
+        });
+      }
+    } else {
+      for (const username of usernames) {
+        const teammates = await groupModel.getTeammatesByStudent(username, resolvedCourseId);
+        for (const m of teammates || []) {
+          expanded.push({
+            username: m.student_id,
+            studentId: m.student_id,
+            name: m.name || null,
+            role: "student",
+          });
+        }
+      }
+    }
+  }
+
+  if (scope.classmates) {
+    const courseModel = options.courseModel || (await getDefaultCourseModel());
+    if (resolvedCourseId != null) {
+      const classmates = await courseModel.getClassmatesByStudent(null, {
+        courseId: resolvedCourseId,
+        includeDropped: scope.includeDropped,
+      });
+      for (const c of classmates || []) {
+        expanded.push({
+          username: c.student_id,
+          studentId: c.student_id,
+          name: c.name || null,
+          role: c.role || "student",
+        });
+      }
+    } else {
+      for (const username of usernames) {
+        const classmates = await courseModel.getClassmatesByStudent(username, {
+          courseId: null,
+          includeDropped: scope.includeDropped,
+        });
+        for (const c of classmates || []) {
+          expanded.push({
+            username: c.student_id,
+            studentId: c.student_id,
+            name: c.name || null,
+            role: c.role || "student",
+          });
+        }
+      }
+    }
+  }
+
+  if (scope.teachers) {
+    const courseModel = options.courseModel || (await getDefaultCourseModel());
+    if (resolvedCourseId != null) {
+      const teachers = await courseModel.getCourseTeachers(resolvedCourseId);
+      for (const t of teachers || []) {
+        expanded.push({
+          username: t.teacher_id,
+          studentId: t.teacher_id,
+          name: t.name || null,
+          role: "teacher",
+        });
+      }
+    } else {
+      for (const username of usernames) {
+        const teachers = await courseModel.getCourseTeachersByStudent(username, null);
+        for (const t of teachers || []) {
+          expanded.push({
+            username: t.teacher_id,
+            studentId: t.teacher_id,
+            name: t.name || null,
+            role: "teacher",
+          });
+        }
+      }
+    }
+  }
+
+  return deduplicateIdentities(expanded);
+}
+
+/**
+ * 依單一或多個帳號識別資訊（及可選組員／同學搜尋範圍與正則敏感資料開關），對文字進行去識別化並回傳統計報告
+ *
+ * @param {string|null|undefined} text 待去識別化的文字內容
+ * @param {string|number|object|Array<string|number|object>} accountIdentifier 帳號識別資訊或陣列
+ * @param {object} [options]
+ * @returns {Promise<{ text: string, masked: boolean, counts: { name: number, studentId: number, email: number, twPhone: number, twNationalId: number, ncuStudentId: number } }>}
+ */
+export async function deidentifyTextForAccountWithReport(text, accountIdentifier, options = {}) {
+  const identifiers = Array.isArray(accountIdentifier) ? accountIdentifier : [accountIdentifier];
+  if (identifiers.length === 0) {
+    throw new Error("缺少帳號識別資訊，無法執行去識別化");
+  }
+
+  // 先驗證所有識別參數格式，避免空白文字掩蓋呼叫端傳參錯誤
+  for (const item of identifiers) {
+    if (!extractIdentifierInfo(item)) {
+      throw new Error("缺少帳號識別資訊，無法執行去識別化");
+    }
+  }
+
+  if (text == null || text === "") {
+    return { text: "", masked: false, counts: createEmptyCounts() };
+  }
+  if (typeof text !== "string") {
+    throw new TypeError("待去識別化的內容必須為字串");
+  }
+
+  const resolvedIdentities = await resolveScopedIdentities(accountIdentifier, options);
   return deidentifyTextWithReport(text, resolvedIdentities, options);
 }
 
 /**
- * 依單一或多個帳號識別資訊查詢對應姓名與學號，回傳去識別化後的文字內容
+ * 依單一或多個帳號識別資訊（及可選組員／同學搜尋範圍與正則敏感資料開關），回傳去識別化後的文字內容
  *
  * @param {string|null|undefined} text 待去識別化的文字內容
  * @param {string|number|object|Array<string|number|object>} accountIdentifier 帳號識別資訊或陣列

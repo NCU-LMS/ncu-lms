@@ -388,6 +388,46 @@ export const GroupModel = {
     return rows.length > 0;
   },
 
+  async getGroupMembers(groupId, courseId = null) {
+    const sql = courseId != null
+      ? `SELECT DISTINCT gm.student_id, s.name, gm.group_id, gm.course_id
+         FROM course_group_memberships gm
+         LEFT JOIN students s ON s.student_id = gm.student_id
+         WHERE gm.group_id = ? AND gm.course_id = ?
+         ORDER BY gm.student_id ASC`
+      : `SELECT DISTINCT gm.student_id, s.name, gm.group_id, gm.course_id
+         FROM course_group_memberships gm
+         LEFT JOIN students s ON s.student_id = gm.student_id
+         WHERE gm.group_id = ?
+         ORDER BY gm.student_id ASC`;
+    const params = courseId != null ? [groupId, courseId] : [groupId];
+    const [rows] = await pool.execute(sql, params);
+    return rows;
+  },
+
+  async getTeammatesByStudent(studentId, courseId = null) {
+    const sql = courseId != null
+      ? `SELECT DISTINCT teammate.student_id, s.name
+         FROM course_group_memberships mine
+         JOIN course_group_memberships teammate
+           ON teammate.group_id = mine.group_id
+          AND teammate.course_id = mine.course_id
+         LEFT JOIN students s ON s.student_id = teammate.student_id
+         WHERE mine.student_id = ? AND mine.course_id = ?
+         ORDER BY teammate.student_id ASC`
+      : `SELECT DISTINCT teammate.student_id, s.name
+         FROM course_group_memberships mine
+         JOIN course_group_memberships teammate
+           ON teammate.group_id = mine.group_id
+          AND teammate.course_id = mine.course_id
+         LEFT JOIN students s ON s.student_id = teammate.student_id
+         WHERE mine.student_id = ?
+         ORDER BY teammate.student_id ASC`;
+    const params = courseId != null ? [studentId, courseId] : [studentId];
+    const [rows] = await pool.execute(sql, params);
+    return rows;
+  },
+
   async getPendingApplications(courseId, groupId) {
     const [rows] = await pool.execute(
       `SELECT

@@ -68,6 +68,7 @@
 - `findCourseByCode`：依課號查課程
 - `findCourseByName`：依課名模糊搜尋課程
 - `getCourseTeachers`：查某課程的授課教師
+- `getClassmatesByStudent`、`getCourseTeachersByStudent`：依學生帳號（可選指定 `courseId` 與 `includeDropped`）查詢同課程修課同學與授課教師名單，供 [shared](shared.md) 去識別化工具擴充搜尋範圍使用
 - `listContactsByCourseCode`：查該課程的教師/助教姓名與 email（頁首側欄用；助教改依 `enrollments.role = 'ta'` 判斷）
 - `getEnrollmentRole`：查學生在某課的身分（含 `dropped`），沒選過回 null（取代原本的 `checkEnrollment`）
 - `enrollStudent`：寫入 `enrollments`
