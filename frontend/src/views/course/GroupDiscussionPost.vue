@@ -82,9 +82,17 @@
         回覆
       </button>
     </form>
-    <p v-if="!post.isDeleted && replyAttachment" class="mb-3 text-xs text-gray-500">
+    <p v-if="!post.isDeleted && replyAttachment" class="mb-2 text-xs text-gray-500">
       已選擇：{{ replyAttachment.name }}
     </p>
+    <SensitiveFileToggle
+      v-if="!post.isDeleted && (replyText.trim() || replyAttachment)"
+      v-model="replyContainsSensitive"
+      compact
+      :disabled="posting"
+      :name="`group-reply-sensitive-${post.id}`"
+      label="此則回覆（含內文與附件）是否包含敏感資料？"
+    />
 
     <ul v-if="post.children.length" class="mt-3 ml-3 pl-4 border-l-2 border-gray-200 space-y-3">
       <li v-for="child in post.children" :key="child.id">
@@ -109,6 +117,7 @@
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { downloadFile } from '@/utils/files.js'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 defineOptions({ name: 'GroupDiscussionPost' })
 
@@ -127,6 +136,7 @@ const props = defineProps({
 const emit = defineEmits(['delete'])
 const replyText = ref('')
 const replyAttachment = ref(null)
+const replyContainsSensitive = ref(null)
 const replyFileInput = ref(null)
 const downloading = ref(false)
 const restoring = ref(false)
@@ -181,10 +191,20 @@ const reply = async () => {
     alert('請輸入回覆或選擇 PDF 附件')
     return
   }
-  const submitted = await props.onReply(props.post.id, content, replyAttachment.value)
+  if (replyContainsSensitive.value === null) {
+    alert('請先選擇此則回覆（含內文與附件）是否包含敏感資料（是或否）')
+    return
+  }
+  const submitted = await props.onReply(
+    props.post.id,
+    content,
+    replyAttachment.value,
+    replyContainsSensitive.value,
+  )
   if (submitted) {
     replyText.value = ''
     replyAttachment.value = null
+    replyContainsSensitive.value = null
     if (replyFileInput.value) replyFileInput.value.value = ''
   }
 }

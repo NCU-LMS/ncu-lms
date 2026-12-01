@@ -63,6 +63,12 @@
           已選擇：{{ selectedAttachment.name }}
           <button type="button" class="ml-2 text-red-600 hover:underline" @click="clearAttachment">移除</button>
         </p>
+        <SensitiveFileToggle
+          v-model="newPostContainsSensitive"
+          :disabled="posting"
+          name="group-discussion-top-sensitive"
+          label="此則小組討論留言（含內文與附件）是否包含敏感資料？"
+        />
       </form>
 
       <div v-if="loading" class="p-8 text-center text-gray-500">讀取討論內容中...</div>
@@ -130,6 +136,7 @@ import api from '@/api/client.js'
 import { getRoleFromToken } from '@/utils/auth.js'
 import { downloadFile } from '@/utils/files.js'
 import PostItem from './GroupDiscussionPost.vue'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -140,6 +147,7 @@ const isStaff = computed(() => ['teacher', 'ta'].includes(getRoleFromToken()))
 const groupName = ref(`小組 ${groupId}`)
 const posts = ref([])
 const newPost = ref('')
+const newPostContainsSensitive = ref(null)
 const activeTab = ref('posts')
 const selectedAttachment = ref(null)
 const attachmentInput = ref(null)
@@ -178,10 +186,14 @@ const loadDiscussion = async () => {
   }
 }
 
-const submitPost = async (parentPostId, content, attachment = null) => {
+const submitPost = async (parentPostId, content, attachment = null, containsSensitiveData = null) => {
   const text = String(content || '').trim()
   if ((!text && !attachment) || posting.value) {
     if (!text && !attachment) alert('請輸入留言或選擇 PDF 附件')
+    return false
+  }
+  if (containsSensitiveData === null) {
+    alert('請先選擇此則留言（含內文與附件）是否包含敏感資料（是或否）')
     return false
   }
   posting.value = true
@@ -190,6 +202,7 @@ const submitPost = async (parentPostId, content, attachment = null) => {
     if (text) formData.append('content', text)
     if (parentPostId != null) formData.append('parentPostId', String(parentPostId))
     if (attachment) formData.append('file', attachment)
+    formData.append('containsSensitiveData', String(Boolean(containsSensitiveData)))
     await api.post(`/api/courses/${courseId}/groups/${groupId}/discussion`, formData)
     await loadDiscussion()
     return true
@@ -202,8 +215,9 @@ const submitPost = async (parentPostId, content, attachment = null) => {
 }
 
 const submitTopLevelPost = async () => {
-  if (await submitPost(null, newPost.value, selectedAttachment.value)) {
+  if (await submitPost(null, newPost.value, selectedAttachment.value, newPostContainsSensitive.value)) {
     newPost.value = ''
+    newPostContainsSensitive.value = null
     clearAttachment()
   }
 }

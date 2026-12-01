@@ -25,34 +25,44 @@
       <button type="button" class="text-red-600 font-bold" @click="removePost">刪除</button>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2 mt-2 mb-4">
-      <input
-        v-model="replyText"
-        class="flex-1 min-w-[160px] text-sm border p-1.5 rounded focus:ring-1 focus:ring-blue-500 outline-none bg-white disabled:bg-gray-100"
-        placeholder="回覆此留言..."
-        :disabled="isSubmitting"
-        @keyup.enter="handleReply"
-      />
-      <label
-        v-if="aiAvailable"
-        class="flex items-center gap-1.5 text-xs text-gray-700 select-none whitespace-nowrap"
-      >
+    <div class="mt-2 mb-4">
+      <div class="flex flex-wrap items-center gap-2">
         <input
-          v-model="requestAi"
-          type="checkbox"
-          class="rounded border-gray-300 text-[#337ab7] focus:ring-[#337ab7]"
+          v-model="replyText"
+          class="flex-1 min-w-[160px] text-sm border p-1.5 rounded focus:ring-1 focus:ring-blue-500 outline-none bg-white disabled:bg-gray-100"
+          placeholder="回覆此留言..."
           :disabled="isSubmitting"
+          @keyup.enter="handleReply"
         />
-        請 AI 回覆
-      </label>
-      <button
-        type="button"
-        class="text-sm font-bold transition-colors text-blue-600 hover:text-blue-800 disabled:text-gray-400 disabled:cursor-not-allowed"
+        <label
+          v-if="aiAvailable"
+          class="flex items-center gap-1.5 text-xs text-gray-700 select-none whitespace-nowrap"
+        >
+          <input
+            v-model="requestAi"
+            type="checkbox"
+            class="rounded border-gray-300 text-[#337ab7] focus:ring-[#337ab7]"
+            :disabled="isSubmitting"
+          />
+          請 AI 回覆
+        </label>
+        <button
+          type="button"
+          class="text-sm font-bold transition-colors text-blue-600 hover:text-blue-800 disabled:text-gray-400 disabled:cursor-not-allowed"
+          :disabled="isSubmitting"
+          @click="handleReply"
+        >
+          {{ isSubmitting ? '發表中...' : '送出回覆' }}
+        </button>
+      </div>
+      <SensitiveFileToggle
+        v-if="replyText.trim().length > 0"
+        v-model="replyContainsSensitive"
+        compact
         :disabled="isSubmitting"
-        @click="handleReply"
-      >
-        {{ isSubmitting ? '發表中...' : '送出回覆' }}
-      </button>
+        :name="`discussion-reply-sensitive-${node.id}`"
+        label="此則回覆是否包含敏感資料？"
+      />
     </div>
 
     <div
@@ -65,7 +75,7 @@
         :node="child"
         :is-submitting="isSubmitting"
         :ai-available="aiAvailable"
-        @submit-reply="(id, text, wantAi) => $emit('submit-reply', id, text, wantAi)"
+        @submit-reply="(id, text, wantAi, sensitive) => $emit('submit-reply', id, text, wantAi, sensitive)"
         :username="username"
         :role="role"
         @changed="() => $emit('changed')"
@@ -77,6 +87,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import api from '@/api/client.js'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const props = defineProps({
   node: {
@@ -139,13 +150,19 @@ const removePost = async () => {
   }
 }
 const replyText = ref('')
+const replyContainsSensitive = ref(null)
 const requestAi = ref(false)
 
 const handleReply = () => {
   if (props.isSubmitting) return
   if (!replyText.value.trim()) return
-  emit('submit-reply', props.node.id, replyText.value, requestAi.value)
+  if (replyContainsSensitive.value === null) {
+    alert('請先選擇此則回覆是否包含敏感資料（是或否）')
+    return
+  }
+  emit('submit-reply', props.node.id, replyText.value, requestAi.value, replyContainsSensitive.value)
   replyText.value = ''
+  replyContainsSensitive.value = null
   requestAi.value = false
 }
 

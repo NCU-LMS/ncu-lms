@@ -48,58 +48,79 @@
       </div>
     </div>
 
-    <div v-if="showAddModal" class="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
-        <div class="bg-white p-6 rounded shadow-lg w-[450px] text-sm" @click.stop>
-            <h3 class="font-bold mb-4 text-lg text-gray-800">新增討論主題</h3>
-            
-            <div class="mb-4">
-            <label class="block text-gray-700 font-bold mb-1">主題名稱</label>
-            <input
-                v-model="newDiscussion.title"
-                placeholder="例如：第一週課程內容提問"
-                class="border p-2 w-full rounded focus:ring-2 focus:ring-blue-500 outline-none"
-            />
+    <div v-if="showAddModal" class="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded shadow-lg w-full max-w-[480px] max-h-[90vh] flex flex-col text-sm" @click.stop>
+            <div class="px-6 pt-5 pb-3 border-b shrink-0">
+              <h3 class="font-bold text-lg text-gray-800">新增討論主題</h3>
             </div>
 
-            <div class="mb-4">
-            <label class="block text-gray-700 font-bold mb-1">內容</label>
-            <textarea
-                v-model="newDiscussion.content"
-                placeholder="請輸入此討論區的說明或規則..."
-                class="border p-2 w-full rounded h-32 focus:ring-2 focus:ring-blue-500 outline-none"
-            ></textarea>
-            </div>
-
-            <div class="mb-4">
-              <label class="block text-gray-700 font-bold mb-1">上傳 PDF 附件 (選填)</label>
+            <div class="px-6 py-4 overflow-y-auto flex-1">
+              <div class="mb-4">
+              <label class="block text-gray-700 font-bold mb-1">主題名稱</label>
               <input
-                type="file"
-                accept=".pdf"
-                ref="fileInputRef"
-                @change="handleFileChange"
-                class="border p-2 w-full rounded block w-full text-sm text-gray-500 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
+                  v-model="newDiscussion.title"
+                  placeholder="例如：第一週課程內容提問"
+                  class="border p-2 w-full rounded focus:ring-2 focus:ring-blue-500 outline-none"
               />
+              </div>
+
+              <div class="mb-4">
+              <label class="block text-gray-700 font-bold mb-1">內容</label>
+              <textarea
+                  v-model="newDiscussion.content"
+                  placeholder="請輸入此討論區的說明或規則..."
+                  class="border p-2 w-full rounded h-32 focus:ring-2 focus:ring-blue-500 outline-none"
+              ></textarea>
+              </div>
+
+              <div class="mb-4">
+                <label class="block text-gray-700 font-bold mb-1">上傳 PDF 附件 (選填)</label>
+                <input
+                  type="file"
+                  accept=".pdf"
+                  ref="fileInputRef"
+                  @change="handleFileChange"
+                  class="border p-2 w-full rounded block w-full text-sm text-gray-500 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
+                />
+              </div>
+
+              <div class="mb-4">
+                <SensitiveFileToggle
+                  v-model="newDiscussion.containsSensitiveData"
+                  name="discussion-create-sensitive"
+                  label="此討論主題（含標題、內容與附件）是否包含敏感資料？"
+                />
+              </div>
+
+              <div v-if="['teacher', 'ta'].includes(user.role)" class="space-y-3">
+                <div>
+                  <label class="block text-gray-700 font-bold mb-1">AI Prompt</label>
+                  <textarea
+                      v-model="newDiscussion.ai_prompt"
+                      placeholder="請輸入此討論區AI助手的提示詞..."
+                      class="border p-2 w-full rounded h-32 focus:ring-2 focus:ring-blue-500 outline-none"
+                  ></textarea>
+                </div>
+                <label class="flex items-start gap-2 text-xs text-gray-700">
+                  <input v-model="newDiscussion.deidentifyClassmates" type="checkbox" class="mt-0.5" />
+                  <span>
+                    去識別化同課程同學姓名與學號（AI 上雲）
+                    <span class="block text-gray-500">開啟後，此討論主題觸發雲端 AI 回覆時，會一併匿名化本課程修課同學的姓名與學號。</span>
+                  </span>
+                </label>
+              </div>
             </div>
 
-            <div v-if="['teacher', 'ta'].includes(user.role)" class="mb-4">
-            <label class="block text-gray-700 font-bold mb-1">AI Prompt</label>
-            <textarea
-                v-model="newDiscussion.ai_prompt"
-                placeholder="請輸入此討論區AI助手的提示詞..."
-                class="border p-2 w-full rounded h-32 focus:ring-2 focus:ring-blue-500 outline-none"
-            ></textarea>
-            </div>
-
-            <div class="flex justify-end gap-2 mt-2">
-            <button @click="showAddModal = false" class="px-4 py-2 border rounded hover:bg-gray-50 transition">
-                取消
-            </button>
-            <button 
-                @click="createDiscussion" 
-                class="px-4 py-2 bg-[#337ab7] text-white rounded hover:bg-[#285e8e] transition font-bold"
-            >
-                確認建立
-            </button>
+            <div class="px-6 py-3 border-t flex justify-end gap-2 shrink-0">
+              <button @click="showAddModal = false" class="px-4 py-2 border rounded hover:bg-gray-50 transition">
+                  取消
+              </button>
+              <button 
+                  @click="createDiscussion" 
+                  class="px-4 py-2 bg-[#337ab7] text-white rounded hover:bg-[#285e8e] transition font-bold"
+              >
+                  確認建立
+              </button>
             </div>
         </div>
       </div>
@@ -110,6 +131,7 @@
 import { ref, onMounted } from 'vue'
 import api from '@/api/client.js'
 import { useRoute, useRouter } from 'vue-router'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -130,7 +152,9 @@ const newDiscussion = ref({
   title: '',
   content: '',
   ai_prompt: '',
-  file: null
+  file: null,
+  containsSensitiveData: null,
+  deidentifyClassmates: false
 })
 
 const handleFileChange = (event) => {
@@ -143,6 +167,8 @@ const handleFileChange = (event) => {
       return
     }
     newDiscussion.value.file = file
+  } else {
+    newDiscussion.value.file = null
   }
 }
 
@@ -182,6 +208,10 @@ const createDiscussion = async () => {
     alert('請填寫標題')
     return
   }
+  if (newDiscussion.value.containsSensitiveData === null) {
+    alert('請先選擇此討論主題（含標題、內容與附件）是否包含敏感資料（是或否）')
+    return
+  }
 
   try {
     const formData = new FormData()
@@ -189,6 +219,10 @@ const createDiscussion = async () => {
     formData.append('title', newDiscussion.value.title)
     formData.append('content', newDiscussion.value.content)
     formData.append('ai_prompt', newDiscussion.value.ai_prompt)
+    formData.append('containsSensitiveData', String(Boolean(newDiscussion.value.containsSensitiveData)))
+    if (['teacher', 'ta'].includes(user.value.role)) {
+      formData.append('deidentifyClassmates', String(Boolean(newDiscussion.value.deidentifyClassmates)))
+    }
 
     if (newDiscussion.value.file) {
       formData.append('file', newDiscussion.value.file)
@@ -207,6 +241,8 @@ const createDiscussion = async () => {
     newDiscussion.value.content = ''
     newDiscussion.value.ai_prompt = ''
     newDiscussion.value.file = null
+    newDiscussion.value.containsSensitiveData = null
+    newDiscussion.value.deidentifyClassmates = false
     if (fileInputRef.value) {
       fileInputRef.value.value = ''
     }

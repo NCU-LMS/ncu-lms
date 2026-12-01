@@ -24,6 +24,18 @@
           <input v-model="roomDraft.clearFile" type="checkbox" />
           移除現有附件
         </label>
+        <label class="flex items-start gap-2 text-xs text-gray-700">
+          <input v-model="roomDraft.deidentifyClassmates" type="checkbox" class="mt-0.5" />
+          <span>
+            去識別化同課程同學姓名與學號（AI 上雲）
+            <span class="block text-gray-500">開啟後，此討論主題觸發雲端 AI 回覆時，會一併匿名化本課程修課同學的姓名與學號。</span>
+          </span>
+        </label>
+        <SensitiveFileToggle
+          v-model="roomDraft.containsSensitiveData"
+          name="discussion-edit-sensitive"
+          label="此討論主題（含標題、內容與附件）是否包含敏感資料？"
+        />
         <div class="flex gap-2">
           <button type="submit" class="px-4 py-2 bg-[#337ab7] text-white rounded font-bold" :disabled="savingRoom">
             {{ savingRoom ? '儲存中...' : '儲存' }}
@@ -57,6 +69,12 @@
         placeholder="發表你的看法..."
         :disabled="isSubmitting"
       ></textarea>
+      <SensitiveFileToggle
+        v-model="newPostContainsSensitive"
+        :disabled="isSubmitting"
+        name="discussion-post-sensitive"
+        label="此則留言是否包含敏感資料？"
+      />
       <div class="mt-2 flex items-center gap-4">
         <label
           v-if="aiAvailable"
@@ -71,7 +89,7 @@
           請 AI 回覆
         </label>
         <button
-          @click="submitThread(null, newPost, requestAi)"
+          @click="submitThread(null, newPost, requestAi, newPostContainsSensitive)"
           :disabled="isSubmitting"
           class="text-white px-6 py-2 rounded font-bold transition-colors"
           :class="{
@@ -130,6 +148,7 @@ import api from '@/api/client.js'
 import { openFileInNewTab } from '@/utils/files.js'
 import { getRoleFromToken } from '@/utils/auth.js'
 import ThreadItem from './DiscussionThread.vue'
+import SensitiveFileToggle from '@/components/SensitiveFileToggle.vue'
 
 const route = useRoute()
 const roomId = route.params.discussionId
@@ -137,6 +156,7 @@ const roomId = route.params.discussionId
 const room = ref({})
 const allThreads = ref([])
 const newPost = ref('')
+const newPostContainsSensitive = ref(null)
 const requestAi = ref(false)
 const isSubmitting = ref(false)
 const attachmentLoading = ref(false)
@@ -145,15 +165,31 @@ const currentRole = ref(getRoleFromToken() || '')
 const isStaff = computed(() => ['teacher', 'ta'].includes(currentRole.value))
 const editingRoom = ref(false)
 const savingRoom = ref(false)
-const roomDraft = ref({ title: '', content: '', ai_prompt: '', file: null, clearFile: false })
+const roomDraft = ref({
+  title: '',
+  content: '',
+  ai_prompt: '',
+  file: null,
+  clearFile: false,
+  containsSensitiveData: null,
+  deidentifyClassmates: false,
+})
 
 const startEditRoom = () => {
+  const existingSensitive =
+    room.value.contains_sensitive_data != null
+      ? Boolean(room.value.contains_sensitive_data)
+      : room.value.file_contains_sensitive_data != null
+        ? Boolean(room.value.file_contains_sensitive_data)
+        : null
   roomDraft.value = {
     title: room.value.title || '',
     content: room.value.content || '',
     ai_prompt: room.value.ai_prompt || '',
     file: null,
     clearFile: false,
+    containsSensitiveData: existingSensitive,
+    deidentifyClassmates: Boolean(room.value.deidentify_classmates),
   }
   editingRoom.value = true
 }
@@ -167,11 +203,18 @@ const onRoomFile = (event) => {
     return
   }
   roomDraft.value.file = file
+  if (file) {
+    roomDraft.value.containsSensitiveData = null
+  }
 }
 
 const saveRoom = async () => {
   if (!roomDraft.value.title.trim()) {
     alert('請填寫標題')
+    return
+  }
+  if (roomDraft.value.containsSensitiveData === null) {
+    alert('請先選擇此討論主題（含標題、內容與附件）是否包含敏感資料（是或否）')
     return
   }
   savingRoom.value = true
@@ -182,6 +225,8 @@ const saveRoom = async () => {
     formData.append('ai_prompt', roomDraft.value.ai_prompt || '')
     if (roomDraft.value.clearFile) formData.append('clearFile', 'true')
     if (roomDraft.value.file) formData.append('file', roomDraft.value.file)
+    formData.append('containsSensitiveData', String(Boolean(roomDraft.value.containsSensitiveData)))
+    formData.append('deidentifyClassmates', String(Boolean(roomDraft.value.deidentifyClassmates)))
     await api.put(`/api/discussions/${roomId}`, formData)
     editingRoom.value = false
     await fetchData()
@@ -242,8 +287,12 @@ const fetchData = async () => {
 }
 
 // 統一處理發送 API 的邏輯 (不論是主留言還是幾層下的子留言，都透過這個 function)
-const submitThread = async (parentId, contentText, wantAi = false) => {
+const submitThread = async (parentId, contentText, wantAi = false, containsSensitiveData = null) => {
   if (!contentText || !contentText.trim()) return
+  if (containsSensitiveData === null) {
+    alert('請先選擇此則留言是否包含敏感資料（是或否）')
+    return
+  }
   isSubmitting.value = true
 
   try {
@@ -251,11 +300,13 @@ const submitThread = async (parentId, contentText, wantAi = false) => {
       content: contentText.trim(),
       parent_thread_id: parentId,
       request_ai: Boolean(wantAi) && aiAvailable.value,
+      containsSensitiveData: Boolean(containsSensitiveData),
     })
 
     // 如果是全新的主留言，清空主輸入框 (子留言框會在 ThreadItem 內自行清空)
     if (!parentId) {
       newPost.value = ''
+      newPostContainsSensitive.value = null
       requestAi.value = false
     }
 
