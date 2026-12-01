@@ -193,6 +193,8 @@ onBeforeUnmount(() => {
         <template v-if="user.role === 'admin'">
           <router-link to="/admin/accounts" class="cursor-pointer hover:text-blue-600">【帳號管理】</router-link>
           <router-link to="/admin/courses" class="cursor-pointer hover:text-blue-600">【所有課程】</router-link>
+          <router-link to="/admin/api-monitor" class="cursor-pointer hover:text-blue-600">【API 監控】</router-link>
+          <router-link to="/admin/ai-usage" class="cursor-pointer hover:text-blue-600">【AI 用量】</router-link>
         </template>
         <router-link v-else to="/dashboard" class="cursor-pointer hover:text-blue-600">【我的課程】</router-link>
         <NotificationBell v-if="user.role === 'student' || user.role === 'ta' || user.role === 'teacher'" />

@@ -2,6 +2,7 @@ import { DiscussionModel } from "../models/discussionModel.js";
 import { CourseModel } from "../models/courseModel.js";
 import { AuthModel } from "../models/authModel.js";
 import { PdfHelper } from "../utils/pdfHelper.js";
+import { OpenAiHelper } from "../utils/openaiHelper.js";
 import { NotificationService, previewText } from "./notificationService.js";
 
 export const DiscussionService = {
@@ -130,24 +131,15 @@ export const DiscussionService = {
     if (pdfText) contextString += `\n【附件PDF內容】:\n${pdfText}\n`;
     const finalUserPrompt = `{\n${contextString}\n【歷史討論紀錄】:\n${formattedConversation}}`;
 
-    // 4. 呼叫 OpenAI
+    // 4. 呼叫 OpenAI（走 OpenAiHelper 才會記到管理員的 AI 用量）
     try {
-      const response = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          model: process.env.OPENAI_MODEL || "gpt-4o-mini",
-          messages: [
-            { role: "system", content: roomInfo.ai_prompt },
-            { role: "user", content: finalUserPrompt }
-          ]
-        })
-      });
-      const data = await response.json();
-      const aiReply = data.choices?.[0]?.message?.content;
+      const aiReply = await OpenAiHelper.chat(
+        [
+          { role: "system", content: roomInfo.ai_prompt },
+          { role: "user", content: finalUserPrompt }
+        ],
+        { feature: "討論區 AI 回覆" }
+      );
 
       // 5. 寫入 AI 回覆
       if (aiReply) {

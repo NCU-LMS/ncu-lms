@@ -11,6 +11,8 @@ function isMulterError(err) {
  */
 export function errorHandler(err, _req, res, _next) {
   console.error(err);
+  // 給 apiLogger 寫進 log 檔：前端只會看到通用訊息，真正原因記在這裡
+  res.locals.apiLogError = String(err?.message || err).slice(0, 500);
 
   if (isMulterError(err)) {
     if (err.code === "LIMIT_FILE_SIZE") {

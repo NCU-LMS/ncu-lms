@@ -1,4 +1,5 @@
 import { pool } from "../src/config/db.js";
+import { API_MONITOR_TABLES } from "../src/utils/ensureSchema.js";
 
 const initDB = async () => {
   console.log("開始進行資料庫檢查與初始化...");
@@ -442,6 +443,15 @@ const initDB = async () => {
         await pool.execute("ALTER TABLE homework_questions MODIFY COLUMN title VARCHAR(512)");
     } catch (e) {
         console.error("homework_questions.title 放寬失敗：", e.message);
+    }
+
+    // 管理員 API 監控：每分鐘呼叫統計、OpenAI token 用量（CREATE TABLE IF NOT EXISTS，可重複執行）
+    for (const sql of API_MONITOR_TABLES) {
+        try {
+            await pool.execute(sql);
+        } catch (e) {
+            console.error("API 監控資料表建立失敗：", e.message);
+        }
     }
 
     console.log("資料庫檢查與初始化完成");
