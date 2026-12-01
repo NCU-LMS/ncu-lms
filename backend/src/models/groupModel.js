@@ -153,6 +153,7 @@ export const GroupModel = {
               CASE WHEN p.is_deleted = 1 THEN '' ELSE p.content END AS content,
               p.created_at AS createdAt,
               CASE WHEN p.is_deleted = 1 THEN NULL ELSE p.attachment_file_name END AS attachmentFileName,
+              p.contains_sensitive_data AS containsSensitiveData,
               p.is_deleted AS isDeleted, p.deleted_by AS deletedBy,
               p.deleted_at AS deletedAt,
               COALESCE(ds.name, dt.name, da.username, p.deleted_by) AS deletedByName,
@@ -196,7 +197,7 @@ export const GroupModel = {
     return rows[0] || null;
   },
 
-  async createGroupDiscussionPost(groupId, studentId, parentPostId, content, file) {
+  async createGroupDiscussionPost(groupId, studentId, parentPostId, content, file, containsSensitiveData = false) {
     if (parentPostId !== null && parentPostId !== undefined) {
       const [parents] = await pool.execute(
         "SELECT id FROM course_group_discussion_posts WHERE id = ? AND group_id = ?",
@@ -206,8 +207,8 @@ export const GroupModel = {
     }
     const [result] = await pool.execute(
       `INSERT INTO course_group_discussion_posts
-         (group_id, student_id, parent_post_id, content, attachment_file_name, attachment_file_path)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+         (group_id, student_id, parent_post_id, content, attachment_file_name, attachment_file_path, contains_sensitive_data)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [
         groupId,
         studentId,
@@ -217,6 +218,7 @@ export const GroupModel = {
           ? Buffer.from(file.originalname, "latin1").toString("utf8")
           : null,
         file ? `/uploads/${file.filename}` : null,
+        containsSensitiveData ? 1 : 0,
       ],
     );
     return result.insertId;

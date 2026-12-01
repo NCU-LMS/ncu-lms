@@ -1,6 +1,7 @@
 import { pool } from "../config/db.js";
 import { OpenAiHelper } from "../utils/openaiHelper.js";
 import { CourseAiModel } from "../models/courseAiModel.js";
+import { AiPrivacyService } from "./aiPrivacyService.js";
 
 export const CourseAiService = {
   async askAssistant(courseCode, studentCode, userMessage) {
@@ -12,11 +13,24 @@ export const CourseAiService = {
     const student = studentRows[0];
     const promptData = await CourseAiModel.getPromptsByCourseId(course.id);
     const history = await CourseAiModel.getChatHistory(course.id, student.id);
+    const teacherContentSanitizer = await AiPrivacyService.createTeacherContentSanitizer({
+      courseId: course.id,
+      courseCode,
+    });
+    const studentSanitizer = await AiPrivacyService.createSanitizer({
+      accountIdentifier: studentCode,
+      courseId: course.id,
+      courseCode,
+      groupMembers: true,
+      deidentifyClassmates: false,
+      excludeTeachers: true,
+    });
+
     let extraInfo = "";
     if (promptData.send_announcements) {
       const [rows] = await pool.execute(
         `
-        SELECT title, content, created_at
+        SELECT title, content, contains_sensitive_data, created_at
         FROM announcements
         WHERE course_id = ?
         ORDER BY created_at DESC
@@ -28,7 +42,10 @@ export const CourseAiService = {
       if (rows.length) {
         extraInfo += `\n【近期公告】\n`;
         rows.forEach((a, i) => {
-          extraInfo += `${i + 1}. ${a.title}\n${a.content || ""}\n`;
+          const opts = { containsSensitiveData: Boolean(a.contains_sensitive_data) };
+          const safeTitle = teacherContentSanitizer.sanitize(a.title || "", opts);
+          const safeContent = teacherContentSanitizer.sanitize(a.content || "", opts);
+          extraInfo += `${i + 1}. ${safeTitle}\n${safeContent}\n`;
         });
       }
     }
@@ -36,7 +53,7 @@ export const CourseAiService = {
     if (promptData.send_assignments) {
       const [rows] = await pool.execute(
         `
-        SELECT id, title, description, deadline
+        SELECT id, title, description, contains_sensitive_data, deadline
         FROM homeworks
         WHERE course_id = ?
         ORDER BY deadline ASC
@@ -49,9 +66,10 @@ export const CourseAiService = {
         extraInfo += `\n【近期作業】\n`;
     
         for (const hw of rows) {
-          extraInfo += `\n作業：${hw.title}\n`;
+          const hwOpts = { containsSensitiveData: Boolean(hw.contains_sensitive_data) };
+          extraInfo += `\n作業：${teacherContentSanitizer.sanitize(hw.title || "", hwOpts)}\n`;
           extraInfo += `截止：${hw.deadline || "未設定"}\n`;
-          extraInfo += `說明：${hw.description || "無"}\n`;
+          extraInfo += `說明：${teacherContentSanitizer.sanitize(hw.description || "無", hwOpts)}\n`;
     
           const [qs] = await pool.execute(
             `
@@ -66,8 +84,8 @@ export const CourseAiService = {
           for (const q of qs) {
             extraInfo += `
     題目${q.question_order}：
-    標題：${q.title}
-    內容：${q.description}
+    標題：${teacherContentSanitizer.sanitize(q.title || "", hwOpts)}
+    內容：${teacherContentSanitizer.sanitize(q.description || "", hwOpts)}
     格式：${q.answer_format}
     `;
           }
@@ -215,11 +233,17 @@ export const CourseAiService = {
 
 
     await CourseAiModel.saveMessage(course.id, student.id, 'user', userMessage);
+    const safeExtraInfo = studentSanitizer.sanitize(extraInfo);
+    const safeHistory = studentSanitizer.sanitizeMessages(
+      history.map(h => ({ role: h.role, content: h.message })),
+    );
+    const safeUserMessage = studentSanitizer.sanitize(userMessage);
+
     const reply = await OpenAiHelper.chat([
       { role: "system", content: promptData.chat_prompt || "你是一位大學課程助教。" },
-      { role: "system", content: `輔助資料：${extraInfo}` },
-      ...history.map(h => ({ role: h.role, content: h.message })),
-      { role: "user", content: userMessage }
+      { role: "system", content: `輔助資料：${safeExtraInfo}` },
+      ...safeHistory,
+      { role: "user", content: safeUserMessage }
     ]);
 
     await CourseAiModel.saveMessage(course.id, student.id, 'assistant', reply);
@@ -259,7 +283,13 @@ export const CourseAiService = {
       const hwListText = hws.map(h => {
         return `• ${h.title}（截止：${new Date(h.deadline).toLocaleString("zh-TW")}）`;
       }).join("\n");
-  
+
+      const sanitizer = await AiPrivacyService.createSanitizer({
+        accountIdentifier: studentCode,
+        courseCode,
+      });
+      const safeHwListText = sanitizer.sanitize(hwListText);
+
       return await OpenAiHelper.chat([
         {
           role: "system",
@@ -267,7 +297,7 @@ export const CourseAiService = {
         },
         {
           role: "user",
-          content: `以下是學生尚未繳交的作業：\n${hwListText}`
+          content: `以下是學生尚未繳交的作業：\n${safeHwListText}`
         }
       ]);
   

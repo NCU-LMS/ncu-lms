@@ -77,7 +77,7 @@ export const HomeworkController = {
   async submitHomework(req, res) {
     try {
       const { hwId } = req.params;
-      const { answerText, removeFileIndexes } = req.body;
+      const { answerText, removeFileIndexes, fileSensitiveFlags, containsSensitiveData } = req.body;
       const studentId = req.user.username;
       let removeIndexes = [];
       try {
@@ -86,7 +86,10 @@ export const HomeworkController = {
         removeIndexes = [];
       }
       const files = req.files || (req.file ? [req.file] : []);
-      await HomeworkService.submitHomework(hwId, studentId, answerText, files, removeIndexes);
+      await HomeworkService.submitHomework(hwId, studentId, answerText, files, removeIndexes, null, {
+        fileSensitiveFlags,
+        containsSensitiveData,
+      });
       res.json({ message: "作業繳交成功！" });
     } catch (error) {
       const msg = error.message || "";

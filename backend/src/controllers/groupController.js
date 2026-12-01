@@ -453,6 +453,10 @@ export const GroupController = {
         req.body.answerText,
         req.files || [],
         removeIndexes,
+        {
+          fileSensitiveFlags: req.body.fileSensitiveFlags,
+          containsSensitiveData: req.body.containsSensitiveData,
+        },
       );
       res.json({ message: "小組作業繳交成功" });
     } catch (error) {

@@ -43,6 +43,35 @@ function parseJsonArray(raw) {
   }
 }
 
+function parseJsonObject(raw) {
+  if (!raw) return {};
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function resolveAttachmentSensitiveFlag(bodyData, index) {
+  const flags = parseJsonArray(bodyData?.attachmentSensitiveFlags);
+  if (flags.length > index && flags[index] !== undefined) {
+    return toBool(flags[index]);
+  }
+  return toBool(bodyData?.containsSensitiveData);
+}
+
+function resolveSubmissionFileSensitiveFlag(fileSensitiveFlags, index, defaultSensitive = false) {
+  if (Array.isArray(fileSensitiveFlags) && fileSensitiveFlags[index] !== undefined) {
+    return toBool(fileSensitiveFlags[index]);
+  }
+  if (fileSensitiveFlags && typeof fileSensitiveFlags === "object") {
+    const key = String(index);
+    if (key in fileSensitiveFlags) return toBool(fileSensitiveFlags[key]);
+  }
+  return toBool(defaultSensitive);
+}
+
 function storedFilesFromSubmission(existing, questionCount) {
   const parsed = parseJsonArray(existing?.files_json);
   const files = parsed.map((item) => (item && item.file_path ? item : null));
@@ -56,8 +85,19 @@ function storedFilesFromSubmission(existing, questionCount) {
 export const HomeworkService = {
   // 老師發布作業
   async publishHomework(courseId, bodyData, files, actorUsername = null) {
-    const { title, deadline, description, questions, isGroupHomework, allowLateSubmission } = bodyData;
+    const {
+      title,
+      deadline,
+      description,
+      questions,
+      isGroupHomework,
+      allowLateSubmission,
+      containsSensitiveData,
+      deidentifyClassmates,
+    } = bodyData;
     const groupHomework = toBool(isGroupHomework);
+    const hwSensitive = toBool(containsSensitiveData);
+    const hwDeidentifyClassmates = toBool(deidentifyClassmates);
     let connection;
     try {
       connection = await pool.getConnection();
@@ -71,12 +111,15 @@ export const HomeworkService = {
         description,
         toBool(isGroupHomework),
         toBool(allowLateSubmission),
+        hwSensitive,
+        hwDeidentifyClassmates,
       );
 
       const mainFiles = (files || []).filter((f) => f.fieldname === "homework_files" || f.fieldname === "homework_file");
-      const attachments = mainFiles.map(file => ({
+      const attachments = mainFiles.map((file, index) => ({
         file_name: Buffer.from(file.originalname, "latin1").toString("utf8"),
         file_path: `/uploads/${file.filename}`,
+        contains_sensitive_data: hwSensitive || resolveAttachmentSensitiveFlag(bodyData, index),
       }));
 
       await HomeworkModel.updateHomeworkAttachments(connection, hwId, JSON.stringify(attachments));
@@ -171,7 +214,15 @@ export const HomeworkService = {
   },
 
   // 學生繳交作業
-  async submitHomework(hwId, studentId, answerText, files = [], removeFileIndexes = [], groupId = null) {
+  async submitHomework(
+    hwId,
+    studentId,
+    answerText,
+    files = [],
+    removeFileIndexes = [],
+    groupId = null,
+    sensitivityOptions = {},
+  ) {
     const homework = await HomeworkModel.getHomeworkById(hwId);
     if (groupId === null && homework?.is_group_homework) {
       throw new Error("小組作業請從小組專區繳交");
@@ -196,6 +247,12 @@ export const HomeworkService = {
       if (index < storedFiles.length) storedFiles[index] = null;
     }
 
+    const fileSensitiveFlags =
+      sensitivityOptions && typeof sensitivityOptions === "object" && !Array.isArray(sensitivityOptions)
+        ? parseJsonObject(sensitivityOptions.fileSensitiveFlags)
+        : {};
+    const defaultSensitive = toBool(sensitivityOptions?.containsSensitiveData);
+
     for (const file of files || []) {
       const match = /^qfile_(\d+)$/.exec(file.fieldname || "");
       const index = match ? Number(match[1]) : storedFiles.findIndex((item) => !item);
@@ -203,7 +260,23 @@ export const HomeworkService = {
       storedFiles[target] = {
         file_name: decodeUploadName(file),
         file_path: `/uploads/${file.filename}`,
+        contains_sensitive_data: resolveSubmissionFileSensitiveFlag(
+          fileSensitiveFlags,
+          target,
+          defaultSensitive,
+        ),
       };
+    }
+
+    // 保留未重新上傳的舊檔案時，允許透過 fileSensitiveFlags 更新其敏感資料標記
+    for (const [key, flagVal] of Object.entries(fileSensitiveFlags)) {
+      const idx = Number(key);
+      if (Number.isInteger(idx) && idx >= 0 && storedFiles[idx]) {
+        storedFiles[idx] = {
+          ...storedFiles[idx],
+          contains_sensitive_data: toBool(flagVal),
+        };
+      }
     }
 
     const trimmedAnswerText = typeof answerText === "string" ? answerText.trim() : "";
@@ -241,6 +314,7 @@ export const HomeworkService = {
         firstFile?.file_path || null,
         groupId,
         connection,
+        defaultSensitive,
       );
       await connection.commit();
     } catch (error) {
@@ -264,9 +338,27 @@ export const HomeworkService = {
 
   // 老師更新作業
   async updateHomework(hwId, bodyData, files, actorUsername = null) {
-    const { title, deadline, description, questions, isGroupHomework, allowLateSubmission } = bodyData;
+    const {
+      title,
+      deadline,
+      description,
+      questions,
+      isGroupHomework,
+      allowLateSubmission,
+      containsSensitiveData,
+      deidentifyClassmates,
+    } = bodyData;
     const existing = await HomeworkModel.getHomeworkById(hwId);
     if (!existing) throw new Error("找不到作業");
+
+    const nextContainsSensitiveData =
+      containsSensitiveData === undefined
+        ? Boolean(existing.contains_sensitive_data)
+        : toBool(containsSensitiveData);
+    const nextDeidentifyClassmates =
+      deidentifyClassmates === undefined
+        ? Boolean(existing.deidentify_classmates)
+        : toBool(deidentifyClassmates);
 
     let connection;
     try {
@@ -282,21 +374,33 @@ export const HomeworkService = {
           isGroupHomework === undefined ? Boolean(existing.is_group_homework) : toBool(isGroupHomework),
         allowLateSubmission:
           allowLateSubmission === undefined ? Boolean(existing.allow_late_submission) : toBool(allowLateSubmission),
+        containsSensitiveData: nextContainsSensitiveData,
+        deidentifyClassmates: nextDeidentifyClassmates,
         resetGradeNotice: deadlineIsInFuture(nextDeadline),
       });
 
       const mainFiles = (files || []).filter((f) => f.fieldname === "homework_files" || f.fieldname === "homework_file");
       const previous = parseJsonArray(existing.attachments_json);
       const keepRaw = bodyData.keepAttachments;
+      const keepSensitiveMap = parseJsonObject(bodyData.keepAttachmentSensitiveMap);
       let kept = previous;
       if (keepRaw != null && keepRaw !== "") {
         const keepPaths = new Set(parseJsonArray(keepRaw).map((item) => String(item)));
         kept = previous.filter((item) => keepPaths.has(String(item?.file_path || "")));
       }
-      if (mainFiles.length > 0 || (keepRaw != null && keepRaw !== "")) {
-        const added = mainFiles.map((file) => ({
+      if (Object.keys(keepSensitiveMap).length > 0) {
+        kept = kept.map((item) => {
+          const p = String(item?.file_path || "");
+          return p in keepSensitiveMap
+            ? { ...item, contains_sensitive_data: toBool(keepSensitiveMap[p]) }
+            : item;
+        });
+      }
+      if (mainFiles.length > 0 || (keepRaw != null && keepRaw !== "") || Object.keys(keepSensitiveMap).length > 0) {
+        const added = mainFiles.map((file, index) => ({
           file_name: decodeUploadName(file),
           file_path: `/uploads/${file.filename}`,
+          contains_sensitive_data: resolveAttachmentSensitiveFlag(bodyData, index),
         }));
         await HomeworkModel.updateHomeworkAttachments(connection, hwId, JSON.stringify([...kept, ...added]));
       }

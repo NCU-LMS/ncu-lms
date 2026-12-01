@@ -5,6 +5,7 @@ export const AnnouncementModel = {
   async getForStudent(courseId, studentDbId) {
     const [rows] = await pool.execute(
       `SELECT a.id, a.title, a.content, a.is_pinned, a.created_at, a.attachments_json,
+              a.contains_sensitive_data,
               COALESCE(
                 (SELECT name FROM teachers WHERE teacher_id = a.author_username LIMIT 1),
                 (SELECT name FROM students WHERE student_id = a.author_username LIMIT 1),
@@ -25,6 +26,7 @@ export const AnnouncementModel = {
   async getForCourse(courseId) {
     const [rows] = await pool.execute(
       `SELECT a.id, a.title, a.content, a.is_pinned, a.created_at, a.attachments_json,
+              a.contains_sensitive_data,
               COALESCE(
                 (SELECT name FROM teachers WHERE teacher_id = a.author_username LIMIT 1),
                 (SELECT name FROM students WHERE student_id = a.author_username LIMIT 1),
@@ -50,24 +52,55 @@ export const AnnouncementModel = {
 
   async findInCourse(announcementId, courseId) {
     const [rows] = await pool.execute(
-      "SELECT id, title, content, is_pinned, attachments_json FROM announcements WHERE id = ? AND course_id = ?",
+      "SELECT id, title, content, is_pinned, attachments_json, contains_sensitive_data FROM announcements WHERE id = ? AND course_id = ?",
       [announcementId, courseId],
     );
     return rows[0] || null;
   },
 
   // 新增公告
-  async create(courseId, teacherDbId, title, content, isPinned, authorUsername, attachmentsJson = "[]", conn = pool) {
+  async create(
+    courseId,
+    teacherDbId,
+    title,
+    content,
+    isPinned,
+    authorUsername,
+    attachmentsJson = "[]",
+    conn = pool,
+    containsSensitiveData = false,
+  ) {
     return conn.execute(
-      `INSERT INTO announcements (course_id, teacher_id, title, content, is_pinned, author_username, attachments_json) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [courseId, teacherDbId, title, content || "", isPinned ? 1 : 0, authorUsername || null, attachmentsJson || "[]"],
+      `INSERT INTO announcements
+       (course_id, teacher_id, title, content, is_pinned, author_username, attachments_json, contains_sensitive_data)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        courseId,
+        teacherDbId,
+        title,
+        content || "",
+        isPinned ? 1 : 0,
+        authorUsername || null,
+        attachmentsJson || "[]",
+        containsSensitiveData ? 1 : 0,
+      ],
     );
   },
 
-  async update(announcementId, courseId, title, content, isPinned, attachmentsJson) {
+  async update(announcementId, courseId, title, content, isPinned, attachmentsJson, containsSensitiveData = false) {
     const [result] = await pool.execute(
-      `UPDATE announcements SET title = ?, content = ?, is_pinned = ?, attachments_json = ? WHERE id = ? AND course_id = ?`,
-      [title, content || "", isPinned ? 1 : 0, attachmentsJson || "[]", announcementId, courseId],
+      `UPDATE announcements
+       SET title = ?, content = ?, is_pinned = ?, attachments_json = ?, contains_sensitive_data = ?
+       WHERE id = ? AND course_id = ?`,
+      [
+        title,
+        content || "",
+        isPinned ? 1 : 0,
+        attachmentsJson || "[]",
+        containsSensitiveData ? 1 : 0,
+        announcementId,
+        courseId,
+      ],
     );
     return result.affectedRows;
   },

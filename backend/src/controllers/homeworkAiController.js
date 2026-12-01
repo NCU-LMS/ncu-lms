@@ -159,7 +159,7 @@ export const HomeworkAiController = {
       const { hwId, questionId } = req.params;
       const { messages } = req.body;
 
-      const reply = await HomeworkAiService.chatWithTutor(hwId, questionId, messages);
+      const reply = await HomeworkAiService.chatWithTutor(hwId, questionId, messages, req.user?.username || null);
       res.json({ reply });
     } catch (error) {
       sendAiError(res, error, "AI 對話失敗");

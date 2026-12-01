@@ -144,23 +144,33 @@ export const GroupService = {
     await assertGroupAccess(courseId, groupId, user);
   },
 
-  async addGroupDiscussionPost(courseCode, groupId, user, { content, parentPostId = null }, file = null) {
+  async addGroupDiscussionPost(
+    courseCode,
+    groupId,
+    user,
+    { content, parentPostId = null, containsSensitiveData = false },
+    file = null,
+  ) {
     const courseId = await resolveCourseId(courseCode);
     if (!/^\d+$/.test(String(groupId))) throw new Error("小組不存在");
     await assertGroupAccess(courseId, groupId, user);
     const normalizedContent = typeof content === "string" ? content.trim() : "";
     if (!normalizedContent && !file) throw new Error("留言或 PDF 附件至少需提供一項");
     if (normalizedContent.length > 10000) throw new Error("留言內容不可超過 10000 個字");
-    if (normalizedContent.length > 10000) throw new Error("留言內容不可超過 10000 個字");
     if (parentPostId != null && !/^\d+$/.test(String(parentPostId))) {
       throw new Error("找不到此小組的討論留言");
     }
+    const isSensitive =
+      containsSensitiveData === true ||
+      containsSensitiveData === "true" ||
+      containsSensitiveData === "1";
     return GroupModel.createGroupDiscussionPost(
       groupId,
       user.username,
       parentPostId,
       normalizedContent,
       file,
+      isSensitive,
     );
   },
 
@@ -275,7 +285,16 @@ export const GroupService = {
     return { homework, submission };
   },
 
-  async submitGroupHomework(courseCode, groupId, hwId, user, answerText, files, removeFileIndexes = []) {
+  async submitGroupHomework(
+    courseCode,
+    groupId,
+    hwId,
+    user,
+    answerText,
+    files,
+    removeFileIndexes = [],
+    sensitivityOptions = {},
+  ) {
     const courseId = await resolveCourseId(courseCode);
     if (!/^\d+$/.test(String(groupId)) || !/^\d+$/.test(String(hwId))) {
       throw new Error("找不到小組作業");
@@ -292,6 +311,7 @@ export const GroupService = {
       files,
       removeFileIndexes,
       Number(groupId),
+      sensitivityOptions,
     );
   },
 

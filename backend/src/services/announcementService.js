@@ -71,7 +71,12 @@ export const AnnouncementService = {
 
     const announcements = rows.map((item) => {
       const { attachments_json, ...rest } = item;
-      return { ...rest, attachments: parseAttachments(attachments_json), isNew: !item.is_read };
+      return {
+        ...rest,
+        contains_sensitive_data: Boolean(item.contains_sensitive_data),
+        attachments: parseAttachments(attachments_json),
+        isNew: !item.is_read,
+      };
     });
 
     return { 
@@ -90,7 +95,11 @@ export const AnnouncementService = {
     await NotificationModel.markAsReadByRef(student.id, "announcement", announcementId);
   },
 
-  async createAnnouncement(courseCode, teacherIdentifier, { title, content, isPinned, notify, files }) {
+  async createAnnouncement(
+    courseCode,
+    teacherIdentifier,
+    { title, content, isPinned, notify, files, containsSensitiveData },
+  ) {
     const connection = await pool.getConnection();
     await connection.beginTransaction();
     let emailPayload = null;
@@ -125,6 +134,7 @@ export const AnnouncementService = {
         teacherIdentifier,
         JSON.stringify(attachments),
         connection,
+        asBool(containsSensitiveData, false),
       );
 
       // 站內通知寫入同一筆交易；信箱在提交成功後才寄。預設要通知。
@@ -152,7 +162,12 @@ export const AnnouncementService = {
     NotificationService.sendEmailPayload(emailPayload);
   },
 
-  async updateAnnouncement(courseCode, announcementId, actorUsername, { title, content, isPinned, notify, keepAttachments, files }) {
+  async updateAnnouncement(
+    courseCode,
+    announcementId,
+    actorUsername,
+    { title, content, isPinned, notify, keepAttachments, files, containsSensitiveData },
+  ) {
     const course = await CourseModel.findCourseByCode(courseCode);
     if (!course) throw new Error("找不到課程");
     if (!title) throw new Error("缺少標題");
@@ -161,6 +176,10 @@ export const AnnouncementService = {
     if (!existing) throw new Error("找不到公告");
 
     const attachments = mergeAttachments(existing.attachments_json, keepAttachments, files);
+    const nextSensitive =
+      containsSensitiveData === undefined
+        ? Boolean(existing.contains_sensitive_data)
+        : asBool(containsSensitiveData, false);
     const affected = await AnnouncementModel.update(
       announcementId,
       course.id,
@@ -168,6 +187,7 @@ export const AnnouncementService = {
       content,
       asBool(isPinned, false),
       JSON.stringify(attachments),
+      nextSensitive,
     );
     if (!affected) throw new Error("找不到公告");
 

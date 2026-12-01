@@ -2,10 +2,32 @@ import { pool } from "../config/db.js";
 
 export const HomeworkModel = {
   // 建立作業主檔 (需傳入 connection 以支援 Transaction)
-  async createHomework(connection, courseId, title, deadline, description, isGroupHomework = false, allowLateSubmission = false) {
+  async createHomework(
+    connection,
+    courseId,
+    title,
+    deadline,
+    description,
+    isGroupHomework = false,
+    allowLateSubmission = false,
+    containsSensitiveData = false,
+    deidentifyClassmates = false,
+  ) {
     const [result] = await connection.execute(
-      "INSERT INTO homeworks (course_id, title, deadline, description, attachments_json, is_group_homework, allow_late_submission) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [courseId, title, deadline, description || '', "[]", isGroupHomework ? 1 : 0, allowLateSubmission ? 1 : 0]
+      `INSERT INTO homeworks
+       (course_id, title, deadline, description, attachments_json, is_group_homework, allow_late_submission, contains_sensitive_data, deidentify_classmates)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        courseId,
+        title,
+        deadline,
+        description || "",
+        "[]",
+        isGroupHomework ? 1 : 0,
+        allowLateSubmission ? 1 : 0,
+        containsSensitiveData ? 1 : 0,
+        deidentifyClassmates ? 1 : 0,
+      ]
     );
     return result.insertId;
   },
@@ -20,14 +42,33 @@ export const HomeworkModel = {
   async updateHomeworkById(
     connection,
     hwId,
-    { title, deadline, description, isGroupHomework = false, allowLateSubmission = false, resetGradeNotice = false },
+    {
+      title,
+      deadline,
+      description,
+      isGroupHomework = false,
+      allowLateSubmission = false,
+      containsSensitiveData = false,
+      deidentifyClassmates = false,
+      resetGradeNotice = false,
+    },
   ) {
     await connection.execute(
       `UPDATE homeworks
-       SET title = ?, deadline = ?, description = ?, is_group_homework = ?, allow_late_submission = ?
+       SET title = ?, deadline = ?, description = ?, is_group_homework = ?, allow_late_submission = ?,
+           contains_sensitive_data = ?, deidentify_classmates = ?
            ${resetGradeNotice ? ", grade_notified_at = NULL" : ""}
        WHERE id = ?`,
-      [title, deadline, description, isGroupHomework ? 1 : 0, allowLateSubmission ? 1 : 0, hwId]
+      [
+        title,
+        deadline,
+        description,
+        isGroupHomework ? 1 : 0,
+        allowLateSubmission ? 1 : 0,
+        containsSensitiveData ? 1 : 0,
+        deidentifyClassmates ? 1 : 0,
+        hwId,
+      ]
     );
   },
 
@@ -236,18 +277,20 @@ export const HomeworkModel = {
     legacyFilePath,
     groupId = null,
     conn = pool,
+    containsSensitiveData = false,
   ) {
     const ownerStudentId = groupId === null ? studentId : null;
     const sql = `
       INSERT INTO homework_submissions
-        (homework_id, student_id, group_id, answer_text, file_name, file_path, files_json, is_submitted)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+        (homework_id, student_id, group_id, answer_text, file_name, file_path, files_json, contains_sensitive_data, is_submitted)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
       ON DUPLICATE KEY UPDATE
         group_id = VALUES(group_id),
         answer_text = VALUES(answer_text),
         file_name = VALUES(file_name),
         file_path = VALUES(file_path),
         files_json = VALUES(files_json),
+        contains_sensitive_data = VALUES(contains_sensitive_data),
         is_submitted = 1,
         submitted_at = CURRENT_TIMESTAMP
     `;
@@ -259,6 +302,7 @@ export const HomeworkModel = {
       legacyFileName,
       legacyFilePath,
       filesJson,
+      containsSensitiveData ? 1 : 0,
     ]);
     const [rows] = await conn.execute(
       `SELECT id FROM homework_submissions

@@ -1,9 +1,9 @@
-import { pool } from "../config/db.js";
 import { OpenAiHelper } from "../utils/openaiHelper.js";
 import { CourseAiModel } from "../models/courseAiModel.js";
 import { HomeworkModel } from "../models/homeworkModel.js";
 import { PdfHelper } from "../utils/pdfHelper.js";
 import { tryParseJsonObject } from "../utils/aiJsonParse.js";
+import { AiPrivacyService } from "./aiPrivacyService.js";
 
 export const HomeworkAiService = {
   parseHomeworkAttachments(hw) {
@@ -68,19 +68,26 @@ export const HomeworkAiService = {
     return this.isPdfFile(fileName) || this.isPdfFile(filePath);
   },
 
-  async buildHomeworkAttachmentContext(hw) {
+  async buildHomeworkAttachmentContext(hw, sanitizer = null) {
     const attachments = this.parseHomeworkAttachments(hw);
     if (!attachments.length) return "";
 
     const blocks = [];
     for (const file of attachments.slice(0, 5)) {
-      const fileName = file?.file_name || "未命名檔案";
+      const containsSensitiveData = Boolean(hw?.contains_sensitive_data || file?.contains_sensitive_data);
+      const rawFileName = file?.file_name || "未命名檔案";
+      const fileName = sanitizer
+        ? sanitizer.sanitize(rawFileName, { containsSensitiveData })
+        : rawFileName;
       const filePath = file?.file_path || "";
-     if (this.isPdfFile(fileName) || this.isPdfFile(filePath)) {
+      if (this.isPdfFile(rawFileName) || this.isPdfFile(filePath)) {
         try {
           const text = await PdfHelper.extractText(filePath, 10);
           if (text?.trim()) {
-            blocks.push(`檔名：${fileName}\n內容摘錄：\n${text}`);
+            const safeText = sanitizer
+              ? sanitizer.sanitize(text, { containsSensitiveData })
+              : text;
+            blocks.push(`檔名：${fileName}\n內容摘錄：\n${safeText}`);
           } else {
             blocks.push(`檔名：${fileName}\n內容摘錄：無法擷取內容或檔案為空`);
           }
@@ -107,25 +114,56 @@ export const HomeworkAiService = {
   async runAiGradeQuestion(submissionId, homeworkId, questionId) {
     const { hw, questions, idx, q } = await this.loadQuestionContext(homeworkId, questionId);
     const prompts = await this.promptsForCourse(hw.course_id);
-    const attachmentContext = await this.buildHomeworkAttachmentContext(hw);
     const maxScores = this.perQuestionMaxScores(questions.length);
     const maxForThis = maxScores[idx];
 
     const sub = await HomeworkModel.getSubmissionDetail(submissionId);
     if (!sub) throw new Error("找不到繳交紀錄");
+
+    // 老師端作業說明與附件：不匿名老師，但檢查同課程同學名單與作業敏感資料旗標
+    const teacherContentSanitizer = await AiPrivacyService.createTeacherContentSanitizer({
+      courseCode: hw.course_id,
+      containsSensitiveData: Boolean(hw.contains_sensitive_data),
+    });
+
+    // 學生端作答與檔案：匿名化本人（與小組組員），並依此作業的 deidentify_classmates 與繳交敏感旗標處理
+    const studentSanitizer = await AiPrivacyService.createSanitizer({
+      accountIdentifier: sub.student_id || null,
+      courseCode: hw.course_id,
+      groupId: sub.group_id || null,
+      groupMembers: Boolean(hw.is_group_homework || sub.group_id),
+      deidentifyClassmates: Boolean(hw.deidentify_classmates),
+      excludeTeachers: true,
+      containsSensitiveData: Boolean(sub.contains_sensitive_data),
+    });
+
+    const attachmentContext = await this.buildHomeworkAttachmentContext(hw, teacherContentSanitizer);
     let parsedAnswers = [];
     try { if (sub.answer_text) parsedAnswers = JSON.parse(sub.answer_text); } catch { }
 
-    let studentBlock = `[文字作答] ${parsedAnswers[idx] || "（未作答）"}`;
+    const rawAnswerText = parsedAnswers[idx] || "";
+    const safeAnswerText = rawAnswerText
+      ? studentSanitizer.sanitize(rawAnswerText, {
+        containsSensitiveData: Boolean(sub.contains_sensitive_data),
+      })
+      : "（未作答）";
+    let studentBlock = `[文字作答] ${safeAnswerText}`;
     if (q.answer_format === "file") {
       const questionFile = this.questionFile(sub, idx);
-      const fileName = questionFile?.file_name || "無";
-      studentBlock = `[檔案繳交] 檔名：${fileName}`;
-      if (questionFile && (this.isPdfFile(questionFile.file_name) || this.isPdfFile(questionFile.file_path))) {
+      const containsSensitiveData = Boolean(
+        sub.contains_sensitive_data || questionFile?.contains_sensitive_data,
+      );
+      const rawFileName = questionFile?.file_name || "無";
+      const safeFileName = questionFile
+        ? studentSanitizer.sanitize(rawFileName, { containsSensitiveData })
+        : rawFileName;
+      studentBlock = `[檔案繳交] 檔名：${safeFileName}`;
+      if (questionFile && (this.isPdfFile(rawFileName) || this.isPdfFile(questionFile.file_path))) {
         try {
           const pdfText = await PdfHelper.extractText(questionFile.file_path);
           if (pdfText?.trim()) {
-            studentBlock += `\n[PDF 內容摘錄]\n${pdfText}`;
+            const safePdfText = studentSanitizer.sanitize(pdfText, { containsSensitiveData });
+            studentBlock += `\n[PDF 內容摘錄]\n${safePdfText}`;
           } else {
             studentBlock += `\n[PDF 內容摘錄] （無法擷取內容或檔案為空）`;
           }
@@ -143,10 +181,13 @@ export const HomeworkAiService = {
       `JSON 鍵名：suggested_score（數字）, reason（給老師看的評分理由）, feedback（可直接給學生的評語）。\n` +
       `請嚴格依照「教師準則」評分。\n課程評分提示：${prompts.grading_prompt}`;
 
+    const safeHomeworkInfo = teacherContentSanitizer.sanitize(this.homeworkInfo(hw));
+    const safeQuestionTitle = teacherContentSanitizer.sanitize(q.title || "");
+    const safeQuestionDesc = teacherContentSanitizer.sanitize(q.description || "");
     const userContent = [
-      this.homeworkInfo(hw),
-      `題目：${q.title}`,
-      `說明：${q.description}`,
+      safeHomeworkInfo,
+      `題目：${safeQuestionTitle}`,
+      `說明：${safeQuestionDesc}`,
       `教師準則：${q.ai_prompt}`,
       attachmentContext,
       `學生作答：${studentBlock}`
@@ -206,30 +247,39 @@ export const HomeworkAiService = {
     };
   },
 
-  async chatWithTutor(hwId, questionId, messages) {
+  async chatWithTutor(hwId, questionId, messages, studentUsername = null) {
     const { hw, q } = await this.loadQuestionContext(hwId, questionId);
     const prompts = await this.promptsForCourse(hw.course_id);
-    const attachmentContext = await this.buildHomeworkAttachmentContext(hw);
+    const teacherContentSanitizer = await AiPrivacyService.createTeacherContentSanitizer({
+      courseCode: hw.course_id,
+      containsSensitiveData: Boolean(hw.contains_sensitive_data),
+    });
+    const studentSanitizer = await AiPrivacyService.createSanitizer({
+      accountIdentifier: studentUsername,
+      courseCode: hw.course_id,
+      groupMembers: Boolean(hw.is_group_homework),
+      deidentifyClassmates: Boolean(hw.deidentify_classmates),
+      excludeTeachers: true,
+    });
+    const attachmentContext = await this.buildHomeworkAttachmentContext(hw, teacherContentSanitizer);
     const history = (Array.isArray(messages) ? messages : [])
       .filter((m) => ["user", "assistant"].includes(m?.role) && typeof m.content === "string");
+    const safeHistory = studentSanitizer.sanitizeMessages(history.slice(-16));
 
     const systemSafety = "你是大學 AI 助教。禁止透露評分標準。使用蘇格拉底式提問引導。請依照下方老師最新的指示回覆學生。";
     const systemContext = [
-      this.homeworkInfo(hw),
-      `目前討論的子題：${q.title}`,
-      `題目說明：${q.description}`,
+      teacherContentSanitizer.sanitize(this.homeworkInfo(hw)),
+      `目前討論的子題：${teacherContentSanitizer.sanitize(q.title || "")}`,
+      `題目說明：${teacherContentSanitizer.sanitize(q.description || "")}`,
       `教師指示：${q.discussion_prompt || q.ai_prompt}`,
       `課程討論提示：${prompts.discussion_prompt}`,
       attachmentContext
     ].filter(Boolean).join("\n");
 
-    console.log("解惑 AI 確認");
-    console.log(attachmentContext || "沒有讀取到任何附件內容");
-
     return await OpenAiHelper.chat([
       { role: "system", content: systemSafety },
       { role: "system", content: systemContext },
-      ...history.slice(-16)
+      ...safeHistory
     ]);
   }
 };

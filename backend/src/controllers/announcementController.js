@@ -37,7 +37,7 @@ export const AnnouncementController = {
   async create(req, res) {
     try {
       const { courseCode } = req.params;
-      const { title, content, is_pinned, notify, keepAttachments } = req.body;
+      const { title, content, is_pinned, notify, keepAttachments, containsSensitiveData } = req.body;
 
       if (!courseCode || !title) return res.status(400).json({ message: "缺少必要參數" });
 
@@ -47,6 +47,7 @@ export const AnnouncementController = {
         isPinned: is_pinned,
         notify,
         keepAttachments,
+        containsSensitiveData,
         files: req.files,
       });
       res.json({ message: "公告新增成功" });
@@ -57,7 +58,7 @@ export const AnnouncementController = {
 
   async update(req, res) {
     try {
-      const { title, content, is_pinned, notify, keepAttachments } = req.body;
+      const { title, content, is_pinned, notify, keepAttachments, containsSensitiveData } = req.body;
       await AnnouncementService.updateAnnouncement(
         req.params.courseCode,
         req.params.announcementId,
@@ -68,6 +69,7 @@ export const AnnouncementController = {
           isPinned: is_pinned,
           notify,
           keepAttachments,
+          containsSensitiveData,
           files: req.files,
         },
       );
