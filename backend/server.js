@@ -68,13 +68,16 @@ app.use(errorHandler);
 
 const port = process.env.PORT || 5000;
 ensureSchema()
-  .catch((e) => console.warn("[ensureSchema] 初始化檢查發生例外：", e?.message || e))
-  .finally(() => {
+  .then(() => {
     app.listen(port, () => {
       console.log(`Server running at http://127.0.0.1:${port}`);
       startHomeworkDeadlineNotifier();
       startApiStatsFlusher();
     });
+  })
+  .catch((e) => {
+    console.error("[ensureSchema] 初始化失敗，伺服器未啟動：", e?.message || e);
+    process.exitCode = 1;
   });
 
 // 關機（Ctrl+C、服務停止、node --watch 重啟）前，先把 API 監控還沒寫完的統計與 log 寫完
