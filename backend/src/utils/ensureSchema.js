@@ -264,4 +264,81 @@ export async function ensureSchema() {
 
   await ensureMultipleGroupMemberships();
   await ensureGroupSubmissionRelation();
+  await ensureStudentAnswersUnique();
+}
+
+const ANSWER_UNIQUE_KEY = "uniq_answer_question_student";
+
+async function hasIndex(table, indexName) {
+  // Windows 上的 MySQL 會把表名存成小寫，比對時不分大小寫
+  const [rows] = await pool.query(
+    `SELECT 1 FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND LOWER(TABLE_NAME) = LOWER(?) AND INDEX_NAME = ?
+     LIMIT 1`,
+    [table, indexName],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * 舊資料庫沒有唯一鍵，可能已有同一位學生同一題的多筆作答。
+ * 每組保留最早送出的一筆，其他筆底下的留言搬到保留的那筆，再刪掉重複的作答。
+ * @returns {Promise<number>} 刪除的作答筆數
+ */
+async function mergeDuplicateStudentAnswers() {
+  const [groups] = await pool.query(
+    `SELECT questionId, studentId FROM StudentAnswers
+     GROUP BY questionId, studentId
+     HAVING COUNT(*) > 1`,
+  );
+  if (!groups.length) return 0;
+
+  const conn = await pool.getConnection();
+  let removed = 0;
+  try {
+    await conn.beginTransaction();
+    for (const { questionId, studentId } of groups) {
+      const [answers] = await conn.query(
+        `SELECT id FROM StudentAnswers
+         WHERE questionId = ? AND studentId = ?
+         ORDER BY submitTime IS NULL, submitTime ASC, id ASC
+         FOR UPDATE`,
+        [questionId, studentId],
+      );
+      const [keepId, ...duplicateIds] = answers.map((row) => row.id);
+      if (!duplicateIds.length) continue;
+      // 先搬留言：AIQuizComments.answerId 是 ON DELETE CASCADE，直接刪作答會連留言一起刪掉
+      await conn.query("UPDATE AIQuizComments SET answerId = ? WHERE answerId IN (?)", [keepId, duplicateIds]);
+      const [result] = await conn.query("DELETE FROM StudentAnswers WHERE id IN (?)", [duplicateIds]);
+      removed += result.affectedRows;
+    }
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
+  return removed;
+}
+
+/**
+ * 每位學生每題只能有一筆作答，由資料庫唯一鍵保證：同一位學生同時送出兩次時，
+ * 程式裡「先查有沒有交過」的檢查擋不住，唯一鍵會讓第二次寫入失敗。
+ * 只在唯一鍵還不存在時執行（伺服器開始接受請求之前）。
+ */
+export async function ensureStudentAnswersUnique() {
+  try {
+    if (await hasIndex("StudentAnswers", ANSWER_UNIQUE_KEY)) return;
+    const removed = await mergeDuplicateStudentAnswers();
+    if (removed > 0) {
+      console.warn(
+        `[ensureSchema] StudentAnswers：刪除 ${removed} 筆重複作答（每位學生每題保留最早送出的一筆，留言已搬到保留的作答下）`,
+      );
+    }
+    await pool.query(`ALTER TABLE StudentAnswers ADD UNIQUE KEY ${ANSWER_UNIQUE_KEY} (questionId, studentId)`);
+  } catch (e) {
+    if (e?.code === "ER_NO_SUCH_TABLE" || e?.code === "ER_DUP_KEYNAME") return;
+    console.warn("[ensureSchema] StudentAnswers 唯一鍵建立失敗，下次啟動會再試：", e?.message || e);
+  }
 }

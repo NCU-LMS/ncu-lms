@@ -192,13 +192,11 @@
 import { ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import api from '@/api/client.js'
-import { getUsernameFromToken } from '@/utils/auth.js'
 
 const router = useRouter()
 const route = useRoute()
 
 const courseId = route.params.id || route.params.courseId
-const teacherId = getUsernameFromToken() || localStorage.getItem('user') || ''
 
 const isGenerating = ref(false)
 const aiConfig = ref({
@@ -302,7 +300,6 @@ const submitAssignment = async () => {
 
   const formData = new FormData()
   formData.append('title', form.value.title)
-  formData.append('teacherId', teacherId)
 
   const formattedDeadline = form.value.deadline.replace('T', ' ') + ':00'
   formData.append('deadline', formattedDeadline)

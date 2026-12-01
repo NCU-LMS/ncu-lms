@@ -87,20 +87,27 @@ export const AIQuizModel = {
     },
 
     /**
-     * 儲存學生作答紀錄與 AI 回饋
+     * 一次寫入同一位學生的多題作答；任一題失敗就全部不寫，學生可以直接重新提交。
+     * 同一位學生同一題已有作答時，資料庫唯一鍵會讓 INSERT 失敗（ER_DUP_ENTRY），整批回滾
      */
-    async saveStudentAnswer(questionId, studentId, studentName, answerText, aiFeedback) {
-        const sql = `
-            INSERT INTO StudentAnswers (id, questionId, studentId, studentName, answerText, aiFeedback)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE 
-                answerText = VALUES(answerText), 
-                aiFeedback = VALUES(aiFeedback), 
-                submitTime = CURRENT_TIMESTAMP
-        `;
-        const id = uuidv4();
-        await pool.execute(sql, [id, questionId, studentId, studentName, answerText, aiFeedback]);
-        return id;
+    async saveStudentAnswers(studentId, studentName, rows) {
+        const connection = await pool.getConnection();
+        try {
+            await connection.beginTransaction();
+            for (const { questionId, answerText, aiFeedback } of rows) {
+                await connection.execute(
+                    `INSERT INTO StudentAnswers (id, questionId, studentId, studentName, answerText, aiFeedback)
+                     VALUES (?, ?, ?, ?, ?, ?)`,
+                    [uuidv4(), questionId, studentId, studentName, answerText, aiFeedback],
+                );
+            }
+            await connection.commit();
+        } catch (error) {
+            await connection.rollback();
+            throw error;
+        } finally {
+            connection.release();
+        }
     },
 
     /**
@@ -169,7 +176,8 @@ export const AIQuizModel = {
 
     async getCourseContextByAnswerId(answerId) {
         const sql = `
-            SELECT q.id AS quizId, q.title AS quizTitle, q.courseId AS courseCode
+            SELECT q.id AS quizId, q.title AS quizTitle, q.courseId AS courseCode,
+                   aq.id AS questionId
             FROM StudentAnswers sa
             JOIN AIQuestions aq ON aq.id = sa.questionId
             JOIN AIQuizzes q ON q.id = aq.quizId
@@ -177,6 +185,14 @@ export const AIQuizModel = {
             LIMIT 1
         `;
         const [rows] = await pool.execute(sql, [answerId]);
+        return rows[0] || null;
+    },
+
+    async getCommentById(commentId) {
+        const [rows] = await pool.execute(
+            `SELECT id, answerId FROM AIQuizComments WHERE id = ?`,
+            [commentId]
+        );
         return rows[0] || null;
     },
 

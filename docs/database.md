@@ -125,10 +125,10 @@
 | --- | --- | --- | --- | --- |
 | `AIQuizzes` | 測驗主檔 | `courseId`（存 `course_code`）、`teacherId`（存 `accounts.username`）、`title`、`sourceFile`、`deadline`、`createdAt` | `id` VARCHAR（UUID） | **無 FK** |
 | `AIQuestions` | 測驗題目 | `quizId`、`questionText`、`discussionPrompt` | `id`（UUID） | `quizId` → `AIQuizzes.id`（FK, CASCADE） |
-| `StudentAnswers` | 作答與 AI 回饋 | `questionId`、`studentId`（存 `accounts.username`）、`studentName`、`answerText`、`aiFeedback`（ALTER）、`submitTime` | `id`（UUID） | `questionId` → `AIQuestions.id`（FK, CASCADE） |
+| `StudentAnswers` | 作答與 AI 回饋 | `questionId`、`studentId`（存 `accounts.username`）、`studentName`、`answerText`、`aiFeedback`（ALTER）、`submitTime`；UNIQUE(`questionId`, `studentId`) | `id`（UUID） | `questionId` → `AIQuestions.id`（FK, CASCADE） |
 | `AIQuizComments` | 作答下的巢狀留言 | `answerId`、`parentId`、`userId`、`userName`、`role`、`content`、`createdAt` | `id`（UUID） | `answerId` → `StudentAnswers.id`；`parentId` → `AIQuizComments.id`（皆 FK, CASCADE） |
 
-> ⚠️ `StudentAnswers` 沒有 UNIQUE(`questionId`, `studentId`)，而 `id` 每次都是新 UUID，所以 `saveStudentAnswer` 裡的 `ON DUPLICATE KEY UPDATE` 永遠不會觸發：**同一位學生重新作答會新增一筆，而不是覆蓋**。
+> `StudentAnswers` 有 UNIQUE(`questionId`, `studentId`)（`uniq_answer_question_student`）：每位學生每份測驗只能交一次，同時送出兩次時第二次寫入會失敗並回 409。新資料庫由 `initDB.js` 建表時建立；舊資料庫由 `ensureSchema` 在啟動時補上，補之前先合併既有的重複作答（每位學生每題保留最早送出的一筆，其他筆底下的留言搬到保留的那筆），刪除筆數會寫進啟動 log。
 
 ### 3.9 小組
 
@@ -273,7 +273,6 @@ erDiagram
 | High | AI 助教的「作業」「學生資訊」資料讀不到 | `courseAiService.askAssistant`：`send_assignments` 用 `courses.id` 查 `homeworks.course_id`（存 `course_code`）；`send_student_info` 用 `students.id` 查 `homework_submissions.student_id`（存 username）、用 `courses.id` 查 `homeworks.course_id`。結果恆為空或錯誤。`send_grades` 與 `remindHomework` 使用的鍵正確。 |
 | Medium | 多數關聯沒有 FK | `teacher_courses`、`enrollments`、`announcements`、`announcement_reads`、`homeworks`、`homework_questions`、`homework_submissions`、`course_materials`、`AIQuizzes` 無 FK，孤兒資料不會被擋下。補 FK 前需先統一鍵值策略。 |
 | Medium | 自然鍵 / 代理鍵混用 | 見第 2 節。長期建議統一使用數字 id，在 API 層轉換。 |
-| Medium | `StudentAnswers` 缺 UNIQUE | 見 3.8。需確認「保留歷次作答」還是「覆蓋」才是預期行為。 |
 | Medium | `upsertPrompts` 的 INSERT 分支錯誤 | `courseAiModel.upsertPrompts` 在「該課程還沒有 Prompt 列」時，INSERT 寫入的是 `course_code` 而非 `courses.id`，且漏掉 `send_grades`。正常流程建課時已插入一列，所以通常走 UPDATE 分支。 |
 | Low | 命名與語意不符 | `homework_questions.ai_prompt` 實為評分 Prompt；`threads.student_id` 實為 `accounts.id`。 |
 | Low | 未使用欄位 | `discussion_rooms.room_name`、`homework_questions.has_attachment / file_name / file_path`（建立作業時固定寫 0 / NULL）。 |

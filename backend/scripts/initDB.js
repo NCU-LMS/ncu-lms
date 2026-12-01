@@ -304,6 +304,7 @@ const initDB = async () => {
             studentName VARCHAR(100) NOT NULL,
             answerText TEXT NOT NULL,
             submitTime DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_answer_question_student (questionId, studentId),
             FOREIGN KEY (questionId) REFERENCES AIQuestions(id) ON DELETE CASCADE
         )
     `);
