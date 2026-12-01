@@ -24,6 +24,7 @@
 | `middlewares/upload.js` | `upload`（一般檔案，≤50MB，副檔名白名單）、`uploadAvatar`（頭貼，≤2MB）、`uploadPdf`（討論區/AI 測驗，≤10MB，僅 PDF）、`uploadSpreadsheet`（[auth](auth.md) 帳號批次匯入與[學生名冊](student-list.md)同步共用，≤5MB，僅 `.xlsx`，存記憶體） |
 | `middlewares/courseRole.js` | `courseRole`：依請求所屬課程把該課助教的 `req.user.role` 換成 `ta`，見 [auth 模組](auth.md#課程層級助教--backendsrcmiddlewarescourserolejs) |
 | `middlewares/errorHandler.js` | `errorHandler`，統一過濾內部錯誤訊息（multer 錯誤轉 400，其餘 5xx 回通用訊息） |
+| `services/aiPrivacyService.js` | AI 上雲前去識別化集中閘道：`shouldDeidentify`、`createSanitizer`、`createTeacherContentSanitizer`、`sanitizeText`（僅於雲端 AI 模式執行；預設不匿名化教師姓名與帳號，老師上傳內容改檢視同課程學生名單，學生端依單一活動開關與內容敏感旗標套用去識別化，切至地端 AI 時直接略過） |
 | `utils/deidentify.js` | 送往外部 AI 前的獨立文字去識別化工具：`deidentifyText`、`deidentifyTextWithReport`、`resolveAccountIdentity`、`resolveScopedIdentities`、`deidentifyTextForAccount`、`deidentifyTextForAccountWithReport`、`isValidTwNationalId`、`isValidNcuStudentId`（支援本人／同組組員／同課程同學／授課教師搜尋範圍，以及可開關的 Email、台灣手機、身分證字號與中央大學學號正則去識別化） |
 | `utils/ensureSchema.js` | `MIGRATIONS` 陣列（啟動時補欄位清單）、`ensureSchema()` |
 | `config/db.js` | `pool`（mysql2 連線池，`connectionLimit: 10`） |
@@ -71,6 +72,10 @@
 - `export default api`：匯出給所有模組的前端程式碼呼叫 API 用
 
 **所有模組的前端 API 呼叫都經過這個檔案**，不應該另外建立 axios instance。
+
+### `frontend/src/components/SensitiveFileToggle.vue`
+
+- 獨立於檔案上傳框之外的必填敏感資料詢問元件（涵蓋內文與附件，無預設值，使用者必須手動選擇「是」或「否」才能送出；選「是」時於送往雲端 AI 前啟用信箱、台灣手機號碼、身分證字號與中央大學學號正則去識別化），使用於公告、作業建立／編輯、學生個人與小組作業繳交、討論區主題與留言／回覆、小組討論區留言／回覆、AI 測驗建立與學生作答、以及教材上傳／更換。
 
 ### `frontend/src/utils/files.js`
 

@@ -81,7 +81,7 @@
 
 | Table | 用途 | 欄位 | PK | FK |
 | --- | --- | --- | --- | --- |
-| `announcements` | 課程公告 | `course_id`、`teacher_id`、`title`、`content`、`is_pinned`、`author_username`（ALTER 加入，記錄實際發文者，舊資料為 NULL）、`created_at` | `id` | **無 FK**（app-level → `courses.id` / `teachers.id`） |
+| `announcements` | 課程公告 | `course_id`、`teacher_id`、`title`、`content`、`is_pinned`、`author_username`（ALTER 加入，記錄實際發文者，舊資料為 NULL）、`attachments_json`（ALTER 加入）、`contains_sensitive_data` TINYINT(1)（ALTER 加入，標記公告內文與附件是否含敏感資料）、`created_at` | `id` | **無 FK**（app-level → `courses.id` / `teachers.id`） |
 | `announcement_reads` | 已讀紀錄 | `student_id`、`announcement_id`；UNIQUE(`student_id`, `announcement_id`) | `id` | **無 FK**（app-level → `students.id` / `announcements.id`） |
 
 > 助教發公告時，`teacher_id` 會寫入「該課程第一位授課教師」的 `teachers.id`（助教不在 `teachers` 表），`author_username` 才是實際發文的助教帳號，顯示作者姓名時優先用這欄。
@@ -90,9 +90,9 @@
 
 | Table | 用途 | 欄位 | PK | FK |
 | --- | --- | --- | --- | --- |
-| `homeworks` | 作業主檔 | `course_id` VARCHAR(50)（**存 `course_code`**）、`title`、`description`、`deadline`、`attachments_json` TEXT（ALTER 加入，JSON 陣列 `[{file_name, file_path}]`）、`is_group_homework` TINYINT(1)（ALTER 加入，給 [group 模組](modules/group.md)彙整用，見已知問題）、`grade_notified_at` DATETIME（ALTER 加入，NULL 代表作業截止後還沒通知老師批改，見 [notification 模組](modules/notification.md)） | `id` | **無 FK** |
+| `homeworks` | 作業主檔 | `course_id` VARCHAR(50)（**存 `course_code`**）、`title`、`description`、`deadline`、`attachments_json` TEXT（ALTER 加入，JSON 陣列 `[{file_name, file_path, contains_sensitive_data}]`）、`is_group_homework` TINYINT(1)（ALTER 加入，給 [group 模組](modules/group.md)彙整用，見已知問題）、`contains_sensitive_data` TINYINT(1)（ALTER 加入，作業說明與附件是否含敏感資料）、`deidentify_classmates` TINYINT(1)（ALTER 加入，此作業送往雲端 AI 前是否一併匿名化同課程同學姓名與學號）、`grade_notified_at` DATETIME（ALTER 加入，NULL 代表作業截止後還沒通知老師批改，見 [notification 模組](modules/notification.md)） | `id` | **無 FK** |
 | `homework_questions` | 作業子題 | `homework_id`、`question_order`、`title`、`description`、`answer_format`（`file`/`text`）、`discussion_prompt`（解惑 Prompt）、`ai_prompt`（ALTER 加入，語意為**評分 Prompt**）、`has_attachment`、`file_name`、`file_path` | `id` | **無 FK**（app-level → `homeworks.id`） |
-| `homework_submissions` | 繳交紀錄 | `homework_id`、`student_id` VARCHAR(128)（**存 `accounts.username`**）、`answer_text`（JSON 字串陣列）、`file_name`、`file_path`（舊版單檔欄位，仍保留相容）、`files_json` LONGTEXT（ALTER 加入，新版多檔陣列，每格對應一題 `{file_name, file_path}` 或 `null`）、`score` VARCHAR(10)、`feedback`、`graded_details` TEXT（ALTER 加入，存 JSON 字串）、`is_submitted`、`submitted_at`、`graded_at`；UNIQUE(`homework_id`, `student_id`) | `id` | **無 FK** |
+| `homework_submissions` | 繳交紀錄 | `homework_id`、`student_id` VARCHAR(128)（**存 `accounts.username`**）、`answer_text`（JSON 字串陣列）、`file_name`、`file_path`（舊版單檔欄位，仍保留相容）、`files_json` LONGTEXT（ALTER 加入，新版多檔陣列，每格對應一題 `{file_name, file_path, contains_sensitive_data}` 或 `null`）、`contains_sensitive_data` TINYINT(1)（ALTER 加入，此份繳交內文與檔案是否含敏感資料）、`score` VARCHAR(10)、`feedback`、`graded_details` TEXT（ALTER 加入，存 JSON 字串）、`is_submitted`、`submitted_at`、`graded_at`；UNIQUE(`homework_id`, `student_id`) | `id` | **無 FK** |
 | `homework_submission_histories` | 繳交事件歷程 | `submission_id`、`event_type`（`submit` / `unsubmit` / `teacher_grade` / `ai_suggestion` / `student_self_estimate`）、`payload_json` LONGTEXT、`created_at` | `id` | `submission_id` → `homework_submissions.id`（FK, CASCADE） |
 
 > ⚠️ **`homework_submissions.ai_estimated_score` / `ai_estimated_reason` / `ai_estimated_at` 三個欄位不存在於任何建表或補欄位腳本**，但 `homeworkAiController.js` 的 4 支 AI 評分 API 都會 `UPDATE` 這三欄，`homeworkService.getSubmissionHistory` 也會讀取。全新環境跑完 `initDB.js` 後，這些 API 會因 `Unknown column` 失敗。需與團隊確認既有資料庫是如何加上這三欄，並補進 `initDB.js`。
@@ -101,8 +101,8 @@
 
 | Table | 用途 | 欄位 | PK | FK |
 | --- | --- | --- | --- | --- |
-| `discussion_rooms` | 討論主題 | `course_id`、`room_name`（建表時存在，程式碼未使用）、`title`、`content`（ALTER）、`ai_prompt`（ALTER）、`file_path`（ALTER，存 `uploads/xxx.pdf`，**沒有**開頭斜線）、`created_by` VARCHAR(64)（ALTER 加入，**存 `accounts.username`**，舊主題為 NULL）、`created_at` | `id` | `course_id` → `courses.id`（FK, CASCADE） |
-| `threads` | 留言（巢狀） | `room_id`、`student_id` VARCHAR(50)（**存 `accounts.id` 或 `'AI'`**）、`content`、`parent_thread_id`、`created_at` | `id` | `room_id` → `discussion_rooms.id`；`parent_thread_id` → `threads.id`（皆 FK, CASCADE） |
+| `discussion_rooms` | 討論主題 | `course_id`、`room_name`（建表時存在，程式碼未使用）、`title`、`content`（ALTER）、`ai_prompt`（ALTER）、`file_path`（ALTER，存 `uploads/xxx.pdf`，**沒有**開頭斜線）、`file_contains_sensitive_data` / `contains_sensitive_data` TINYINT(1)（ALTER 加入，標記主題內文與附件是否包含敏感資料）、`deidentify_classmates` TINYINT(1)（ALTER 加入，老師端控制此主題 AI 回覆是否一併匿名化同課程同學姓名與學號）、`created_by` VARCHAR(64)（ALTER 加入，**存 `accounts.username`**，舊主題為 NULL）、`created_at` | `id` | `course_id` → `courses.id`（FK, CASCADE） |
+| `threads` | 留言（巢狀） | `room_id`、`student_id` VARCHAR(50)（**存 `accounts.id` 或 `'AI'`**）、`content`、`contains_sensitive_data` TINYINT(1)（ALTER 加入，標記留言是否含敏感資料）、`parent_thread_id`、`created_at` | `id` | `room_id` → `discussion_rooms.id`；`parent_thread_id` → `threads.id`（皆 FK, CASCADE） |
 
 ### 3.6 AI 助教 / Prompt 設定
 
@@ -117,15 +117,15 @@
 
 | Table | 用途 | 欄位 | PK | FK |
 | --- | --- | --- | --- | --- |
-| `course_materials` | 教材清單 | `course_id` VARCHAR(50)（**存 `course_code`**）、`uploader_id`（存 `accounts.username`）、`file_name`、`file_path`、`created_at` | `id` | **無 FK** |
+| `course_materials` | 教材清單 | `course_id` VARCHAR(50)（**存 `course_code`**）、`uploader_id`（存 `accounts.username`）、`file_name`、`file_path`、`contains_sensitive_data` TINYINT(1)（ALTER 加入，標記教材是否含敏感資料）、`created_at` | `id` | **無 FK** |
 
 ### 3.8 AI 測驗
 
 | Table | 用途 | 欄位 | PK | FK |
 | --- | --- | --- | --- | --- |
-| `AIQuizzes` | 測驗主檔 | `courseId`（存 `course_code`）、`teacherId`（存 `accounts.username`）、`title`、`sourceFile`、`deadline`、`createdAt` | `id` VARCHAR（UUID） | **無 FK** |
+| `AIQuizzes` | 測驗主檔 | `courseId`（存 `course_code`）、`teacherId`（存 `accounts.username`）、`title`、`sourceFile`、`sourceFileContainsSensitiveData` TINYINT(1)（ALTER 加入，標記來源教材與內容是否含敏感資料）、`deidentifyClassmates` TINYINT(1)（ALTER 加入，老師端控制學生作答送往雲端 AI 前是否一併匿名化同課程同學姓名與學號）、`deadline`、`createdAt` | `id` VARCHAR（UUID） | **無 FK** |
 | `AIQuestions` | 測驗題目 | `quizId`、`questionText`、`discussionPrompt` | `id`（UUID） | `quizId` → `AIQuizzes.id`（FK, CASCADE） |
-| `StudentAnswers` | 作答與 AI 回饋 | `questionId`、`studentId`（存 `accounts.username`）、`studentName`、`answerText`、`aiFeedback`（ALTER）、`submitTime` | `id`（UUID） | `questionId` → `AIQuestions.id`（FK, CASCADE） |
+| `StudentAnswers` | 作答與 AI 回饋 | `questionId`、`studentId`（存 `accounts.username`）、`studentName`、`answerText`、`containsSensitiveData` TINYINT(1)（ALTER 加入，標記學生作答是否含敏感資料）、`aiFeedback`（ALTER）、`submitTime` | `id`（UUID） | `questionId` → `AIQuestions.id`（FK, CASCADE） |
 | `AIQuizComments` | 作答下的巢狀留言 | `answerId`、`parentId`、`userId`、`userName`、`role`、`content`、`createdAt` | `id`（UUID） | `answerId` → `StudentAnswers.id`；`parentId` → `AIQuizComments.id`（皆 FK, CASCADE） |
 
 > ⚠️ `StudentAnswers` 沒有 UNIQUE(`questionId`, `studentId`)，而 `id` 每次都是新 UUID，所以 `saveStudentAnswer` 裡的 `ON DUPLICATE KEY UPDATE` 永遠不會觸發：**同一位學生重新作答會新增一筆，而不是覆蓋**。

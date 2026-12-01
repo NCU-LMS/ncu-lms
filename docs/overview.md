@@ -311,7 +311,9 @@ sequenceDiagram
 | `DB_PASSWORD` | MySQL 密碼 | （空） | ✅ |
 | `DB_NAME` | 資料庫名稱 | `classroom_data` | ✅ |
 | `OPENAI_API_KEY` | OpenAI Key，未設定時所有 AI 功能失敗 | — | ✅ |
-| `OPENAI_MODEL` | 模型 | `gpt-4o-mini` | ✅ |
+| `OPENAI_MODEL` | 模型 | `gpt-4o-mini` | 有 |
+| `AI_DEPLOYMENT_MODE` | AI 部署模式：`cloud`（雲端，送出前執行去識別化）或 `local`（地端，略過去識別化） | `cloud` | 有 |
+| `OPENAI_API_URL` | OpenAI 相容 API 端點（可選，用於切換地端推論服務） | `https://api.openai.com/v1/chat/completions` | 有（註解） |
 | `PASSWORD_RECOVERY_CODE` | 忘記密碼共用代碼 | `20260519` | ✅ |
 | `JWT_SECRET` | JWT 密鑰。⚠️ 未設定時使用寫死字串 | `eeclass-dev-secret-change-in-production` | ❌ |
 | `JWT_EXPIRES_IN` | JWT 效期 | `7d` | ❌ |
