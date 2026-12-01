@@ -1,8 +1,9 @@
 <template>
   <p v-if="!rows.length" class="text-gray-500 text-sm">沒有資料。</p>
-  <div v-else class="overflow-x-auto border rounded">
+  <!-- 外框最多 10 列高（表頭 + 10 列），超過在框內捲動，表頭固定 -->
+  <div v-else class="overflow-auto border rounded max-h-[calc(2.3125rem*11)] bg-white">
     <table class="w-full text-sm whitespace-nowrap">
-      <thead>
+      <thead class="sticky top-0">
         <tr class="bg-gray-100 text-gray-700 text-left">
           <th class="px-3 py-2 font-bold">{{ keyLabel }}</th>
           <th class="px-3 py-2 font-bold text-right">次數</th>

@@ -60,7 +60,8 @@
       />
     </div>
 
-    <div class="grid lg:grid-cols-2 gap-6">
+    <!-- 上下排列：並排時欄位太窄，右側的合計、估計費用會被切掉 -->
+    <div class="flex flex-col gap-6">
       <!-- 各功能 -->
       <div class="bg-white p-6 border">
         <h3 class="text-sm font-bold border-b border-dashed pb-2 mb-4">各功能用量</h3>
