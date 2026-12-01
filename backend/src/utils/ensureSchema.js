@@ -147,6 +147,20 @@ const MIGRATIONS = [
   "ALTER TABLE announcements ADD COLUMN author_username VARCHAR(64) NULL",
   // 公告附件（圖檔、PDF），JSON 陣列 [{ file_name, file_path }]
   "ALTER TABLE announcements ADD COLUMN attachments_json TEXT NULL",
+  // NL-36：單一活動同學姓名／學號去識別化開關，以及各區塊內文與附件敏感資料旗標
+  "ALTER TABLE homeworks ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE homeworks ADD COLUMN deidentify_classmates TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE homework_submissions ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE announcements ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE discussion_rooms ADD COLUMN file_contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE discussion_rooms ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE discussion_rooms ADD COLUMN deidentify_classmates TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE threads ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE course_group_discussion_posts ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE course_materials ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE AIQuizzes ADD COLUMN sourceFileContainsSensitiveData TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE AIQuizzes ADD COLUMN deidentifyClassmates TINYINT(1) NOT NULL DEFAULT 0",
+  "ALTER TABLE StudentAnswers ADD COLUMN containsSensitiveData TINYINT(1) NOT NULL DEFAULT 0",
 ];
 
 const IGNORABLE_CODES = new Set([

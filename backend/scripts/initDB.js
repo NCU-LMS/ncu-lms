@@ -444,6 +444,28 @@ const initDB = async () => {
         console.error("homework_questions.title 放寬失敗：", e.message);
     }
 
+    // NL-36：AI 上雲去識別化設定（單一活動同學去識別化開關與各區塊敏感資料旗標）
+    const nl36Migrations = [
+        "ALTER TABLE homeworks ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE homeworks ADD COLUMN deidentify_classmates TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE homework_submissions ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE announcements ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE discussion_rooms ADD COLUMN file_contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE discussion_rooms ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE discussion_rooms ADD COLUMN deidentify_classmates TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE threads ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE course_group_discussion_posts ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE course_materials ADD COLUMN contains_sensitive_data TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE AIQuizzes ADD COLUMN sourceFileContainsSensitiveData TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE AIQuizzes ADD COLUMN deidentifyClassmates TINYINT(1) NOT NULL DEFAULT 0",
+        "ALTER TABLE StudentAnswers ADD COLUMN containsSensitiveData TINYINT(1) NOT NULL DEFAULT 0",
+    ];
+    for (const sql of nl36Migrations) {
+        try {
+            await pool.execute(sql);
+        } catch (e) { /* 欄位已存在就忽略 */ }
+    }
+
     console.log("資料庫檢查與初始化完成");
   } catch (error) {
     console.error("資料庫初始化過程中發生錯誤：", error);
