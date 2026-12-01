@@ -17,8 +17,16 @@ import { authMiddleware } from "./src/middlewares/authMiddleware.js";
 import { errorHandler } from "./src/middlewares/errorHandler.js";
 import { ensureSchema } from "./src/utils/ensureSchema.js";
 import { startHomeworkDeadlineNotifier } from "./src/services/homeworkDeadlineService.js";
+import { assertJwtSecret } from "./src/utils/jwt.js";
 
 dotenv.config();
+
+try {
+  assertJwtSecret();
+} catch (error) {
+  console.error(`[startup] ${error.message}`);
+  process.exit(1);
+}
 
 const app = express();
 

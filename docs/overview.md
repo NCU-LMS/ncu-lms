@@ -313,8 +313,8 @@ sequenceDiagram
 | `OPENAI_API_KEY` | OpenAI Key，未設定時所有 AI 功能失敗 | — | ✅ |
 | `OPENAI_MODEL` | 模型 | `gpt-4o-mini` | ✅ |
 | `PASSWORD_RECOVERY_CODE` | 忘記密碼共用代碼 | `20260519` | ✅ |
-| `JWT_SECRET` | JWT 密鑰。⚠️ 未設定時使用寫死字串 | `eeclass-dev-secret-change-in-production` | ❌ |
-| `JWT_EXPIRES_IN` | JWT 效期 | `7d` | ❌ |
+| `JWT_SECRET` | JWT 密鑰，必填，至少 32 個字元。未設定、太短或使用舊的公開預設值時伺服器拒絕啟動 | 無 | ✅ |
+| `JWT_EXPIRES_IN` | JWT 效期 | `7d` | ✅（註解） |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 重設密碼信（目前沒有觸發流程） | 未設定 `SMTP_HOST` 時不寄信 | ❌ |
 
 **Frontend**（`frontend/.env`，樣板為 `frontend/.env.example`）
@@ -338,7 +338,7 @@ sequenceDiagram
 # 2. 後端
 cd backend
 npm install
-cp .env.example .env        # 填入 DB 連線、OPENAI_API_KEY，並自行加上 JWT_SECRET
+cp .env.example .env        # 填入 DB 連線、OPENAI_API_KEY、JWT_SECRET（產生方式見 .env.example）
 node scripts/initDB.js      # 建立 / 補齊資料表
 npm run dev                 # http://127.0.0.1:5000
 
@@ -406,7 +406,7 @@ flowchart LR
 ### Medium
 1. Email 忘記密碼流程未完成。→ [auth 模組](modules/auth.md)
 2. 多數關聯沒有 FK；自然鍵 / 代理鍵混用。→ [database](database.md#2-鍵值慣例最容易踩雷的地方)
-3. `StudentAnswers` 缺 UNIQUE，重新作答會新增資料。→ [database](database.md#38-ai-測驗)
+3. ~~`StudentAnswers` 缺 UNIQUE，重新作答會新增資料。~~ 已修正：加上 UNIQUE(`questionId`, `studentId`)。→ [database](database.md#38-ai-測驗)
 4. AI 助教聊天紀錄取到的是最早而非最近的訊息。→ [course-ai 模組](modules/course-ai.md)
 5. ChatBot 以 `v-html` 渲染 AI 內容未 sanitize。→ [course-ai 模組](modules/course-ai.md)
 6. 教師 AI 預評分沒有前端入口；學生重新整理後看不到 AI 預估分數。→ [homework-ai 模組](modules/homework-ai.md)

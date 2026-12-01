@@ -210,7 +210,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@/api/client.js'
-import { getRoleFromToken, getUsernameFromToken } from '@/utils/auth.js'
+import { getRoleFromToken } from '@/utils/auth.js'
 import DiscussionThread from './DiscussionThread.vue'
 
 const route = useRoute()
@@ -219,9 +219,8 @@ const router = useRouter()
 const courseId = route.params.id || route.params.courseId
 const quizId = route.params.quizId
 
+// 只用來決定畫面；作答者、留言者的身分由後端依登入 token 判斷，不從這裡送出
 const userRole = computed(() => getRoleFromToken())
-const studentId = getUsernameFromToken() || localStorage.getItem('user') || ''
-const studentName = localStorage.getItem('userName') || studentId || '學生'
 const isTeacher = computed(() => ['teacher', 'ta'].includes(userRole.value))
 
 const quiz = ref(null)
@@ -248,9 +247,7 @@ const goBack = () => {
 
 const loadQuizData = async () => {
   try {
-    const { data } = await api.get(`/api/courses/${courseId}/aiquizzes/${quizId}`, {
-      params: { role: userRole.value, studentId },
-    })
+    const { data } = await api.get(`/api/courses/${courseId}/aiquizzes/${quizId}`)
     quiz.value = data
 
     if (isTeacher.value) {
@@ -270,7 +267,7 @@ const loadQuizData = async () => {
     }
   } catch (error) {
     console.error("載入失敗:", error)
-    alert('載入測驗失敗：' + error.message)
+    alert('載入測驗失敗：' + (error.response?.data?.message || error.message))
   }
 }
 
@@ -279,9 +276,6 @@ const handleCommentSubmit = async (answerId, content, parentId = null) => {
 
   try {
     await api.post(`/api/courses/${courseId}/aiquizzes/answers/${answerId}/comments`, {
-      userId: studentId,
-      userName: studentName,
-      role: userRole.value,
       content: content.trim(),
       parentId,
     })
@@ -290,7 +284,7 @@ const handleCommentSubmit = async (answerId, content, parentId = null) => {
 
     await loadQuizData()
   } catch (error) {
-    alert(error.message)
+    alert(error.response?.data?.message || error.message)
   }
 }
 
@@ -304,20 +298,16 @@ const submitAnswers = async () => {
   saving.value = true
 
   try {
-    const payload = {
-      studentId: studentId,
-      studentName: studentName,
+    await api.post(`/api/courses/${courseId}/aiquizzes/${quizId}/answers`, {
       answers: studentAnswers.value
-    }
-
-    await api.post(`/api/courses/${courseId}/aiquizzes/${quizId}/answers`, payload)
+    })
 
     await loadQuizData()
     isSubmitted.value = true
 
   } catch (error) {
     console.error("提交失敗:", error)
-    alert('提交失敗：' + error.message)
+    alert('提交失敗：' + (error.response?.data?.message || error.message))
   } finally {
     saving.value = false
   }
